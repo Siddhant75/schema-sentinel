@@ -223,12 +223,17 @@ def _dataset_proposals(
             "platform": POSTGRES,
             "version": 0,
             "hash": f"northstar-{name}-v1",
+            "platformSchema": {
+                "com.linkedin.pegasus2avro.schema.OtherSchema": {"rawSchema": ""},
+            },
             "fields": [
                 {
                     "fieldPath": field_name,
                     "nativeDataType": native_type,
                     "description": description,
-                    "type": {"type": {"com.linkedin.schema.StringType": {}}},
+                    "type": {
+                        "type": {"com.linkedin.pegasus2avro.schema.StringType": {}},
+                    },
                 }
                 for field_name, native_type, description in fields
             ],

@@ -75,6 +75,41 @@ def test_seed_emits_fine_grained_lineage_for_customer_identifier() -> None:
     assert "raw_orders" in lineage.aspect["upstreams"][0]["dataset"]
 
 
+def test_seed_schema_metadata_includes_required_platform_schema_union() -> None:
+    emitter = RecordingMetadataEmitter()
+    seed_northstar_from_environment(
+        {
+            "DATAHUB_GMS_URL": "http://datahub.example:8080",
+            "DATAHUB_TOKEN": "test-token",
+        },
+        emitter,
+    )
+
+    schema = next(proposal for proposal in emitter.proposals if proposal.aspect_name == "schemaMetadata")
+
+    assert schema.aspect["platformSchema"] == {
+        "com.linkedin.pegasus2avro.schema.OtherSchema": {"rawSchema": ""}
+    }
+
+
+def test_seed_schema_fields_use_datahub_string_type_union() -> None:
+    emitter = RecordingMetadataEmitter()
+    seed_northstar_from_environment(
+        {
+            "DATAHUB_GMS_URL": "http://datahub.example:8080",
+            "DATAHUB_TOKEN": "test-token",
+        },
+        emitter,
+    )
+
+    schema = next(proposal for proposal in emitter.proposals if proposal.aspect_name == "schemaMetadata")
+    first_field = schema.aspect["fields"][0]
+
+    assert first_field["type"] == {
+        "type": {"com.linkedin.pegasus2avro.schema.StringType": {}}
+    }
+
+
 def test_rest_ingest_payload_wraps_an_aspect_as_datahub_generic_aspect() -> None:
     emitter = RecordingMetadataEmitter()
     seed_northstar_from_environment(
