@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import os
+import time
 
 import pytest
 
 from schema_sentinel.context import context_provider_from_environment
-from schema_sentinel.datahub_seed import OWNER
+from schema_sentinel.datahub_seed import OWNER, dataset_urn
 from schema_sentinel.models import MigrationProposal, PolicyOutcome, RiskLevel
 from schema_sentinel.policy import evaluate_policy
 
@@ -60,6 +61,62 @@ def test_seeded_datahub_oss_persists_and_resolves_owner_before_stdio() -> None:
     ]
     assert OWNER in graph_owner_urns, (
         "GMS persisted ownership but did not materialize its OwnedBy relationship"
+    )
+
+
+def test_seeded_datahub_oss_materializes_customer_field_lineage_before_stdio() -> None:
+    """Wait at GMS's searchable lineage boundary, never by restarting MCP."""
+    if os.environ.get("RUN_OFFICIAL_STDIO_CONTRACT") != "1":
+        pytest.skip("run only in the disposable DataHub OSS integration workflow")
+
+    from datahub.emitter.mce_builder import make_schema_field_urn
+    from datahub.ingestion.graph.client import DataHubGraph
+    from datahub.ingestion.graph.config import DatahubClientConfig
+    from datahub.metadata.schema_classes import UpstreamLineageClass
+    from mcp_server_datahub.tools.lineage import (
+        AssetLineageAPI,
+        AssetLineageDirective,
+        _extract_lineage_columns_from_paths,
+    )
+
+    source_dataset = "urn:li:dataset:(urn:li:dataPlatform:postgres,raw_orders,PROD)"
+    source_field = make_schema_field_urn(source_dataset, "customer_id")
+    stg_orders = dataset_urn("stg_orders")
+    graph = DataHubGraph(DatahubClientConfig(server=os.environ["DATAHUB_GMS_URL"]))
+
+    stored_lineage = graph.get_aspect(stg_orders, UpstreamLineageClass)
+    assert stored_lineage is not None, "GMS did not persist stg_orders' upstreamLineage aspect"
+    assert any(
+        source_field in (lineage.upstreams or [])
+        for lineage in (stored_lineage.fineGrainedLineages or [])
+    ), "GMS persisted upstreamLineage without the seeded raw_orders.customer_id field edge"
+
+    directive = AssetLineageDirective(
+        urn=source_field,
+        upstream=False,
+        downstream=True,
+        max_hops=3,
+        extra_filters=None,
+        max_results=50,
+    )
+    deadline = time.monotonic() + 90
+    searchable_results: list[dict[str, object]] = []
+    while time.monotonic() < deadline:
+        lineage = AssetLineageAPI(graph).get_lineage(directive)
+        raw_results = lineage.get("downstreams", {}).get("searchResults", [])
+        if isinstance(raw_results, list):
+            searchable_results = _extract_lineage_columns_from_paths(raw_results)
+            if any(
+                "customer_id" in result.get("lineageColumns", [])
+                for result in searchable_results
+                if isinstance(result, dict)
+            ):
+                return
+        time.sleep(3)
+
+    pytest.fail(
+        "GMS persisted the fine-grained edge but did not materialize searchable "
+        f"downstream column lineage for {source_field}; last result: {searchable_results!r}"
     )
 
 
