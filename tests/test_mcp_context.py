@@ -88,7 +88,7 @@ def test_official_datahub_mcp_tools_are_normalized_into_schema_change_evidence()
                 }
             },
             "get_entities": {
-                "owners": {
+                "ownership": {
                     "owners": [
                         {"owner": {"properties": {"displayName": "Maya, Data Platform"}}}
                     ]

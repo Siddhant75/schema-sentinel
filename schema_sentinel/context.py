@@ -460,7 +460,11 @@ def _entity_name(entity: Mapping[str, object]) -> str:
 
 
 def _entity_owner(entity: Mapping[str, object]) -> str:
-    owners = entity.get("owners")
+    # The official get_entities tool exposes the Ownership aspect under its
+    # aspect name; retain the legacy direct owners shape for HTTP compatibility.
+    owners = entity.get("ownership")
+    if not isinstance(owners, Mapping):
+        owners = entity.get("owners")
     if isinstance(owners, Mapping):
         owners = owners.get("owners")
     if not isinstance(owners, list) or not owners:
