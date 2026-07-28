@@ -399,6 +399,13 @@ def _field_meaning(field: Mapping[str, object]) -> str:
 
 def _field_glossary_term(field: Mapping[str, object]) -> str | None:
     glossary = field.get("glossaryTerms")
+    # list_schema_fields deliberately reduces glossary associations to their
+    # display names for the official MCP response.
+    if isinstance(glossary, list):
+        for term in glossary:
+            if isinstance(term, str) and term:
+                return term
+        return None
     if not isinstance(glossary, Mapping):
         return None
     terms = glossary.get("terms")

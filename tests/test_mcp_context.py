@@ -64,9 +64,7 @@ def test_official_datahub_mcp_tools_are_normalized_into_schema_change_evidence()
                         "fieldPath": "customer_id",
                         "nativeDataType": "uuid",
                         "description": "Customer Identifier: CRM UUID",
-                        "glossaryTerms": {
-                            "terms": [{"term": {"properties": {"name": "Customer Identifier"}}}]
-                        },
+                        "glossaryTerms": ["Customer Identifier"],
                     },
                     {
                         "fieldPath": "shopper_id",
