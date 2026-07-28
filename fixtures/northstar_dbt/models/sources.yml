@@ -1,0 +1,8 @@
+version: 2
+
+sources:
+  - name: northstar
+    schema: main
+    tables:
+      - name: raw_orders
+      - name: customer_identity_map

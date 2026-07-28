@@ -1,0 +1,10 @@
+name: northstar_schema_sentinel
+version: "1.0.0"
+config-version: 2
+profile: northstar_schema_sentinel
+
+model-paths: ["models"]
+seed-paths: ["seeds"]
+models:
+  northstar_schema_sentinel:
+    +materialized: view

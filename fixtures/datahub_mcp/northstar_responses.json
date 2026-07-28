@@ -1,0 +1,15 @@
+{
+  "get_dataset_schema": {
+    "fields": [
+      {"name": "customer_id", "data_type": "uuid", "semantic_meaning": "Customer Identifier: CRM UUID"},
+      {"name": "shopper_id", "data_type": "bigint", "semantic_meaning": "Commerce platform numeric shopper identifier"}
+    ]
+  },
+  "get_lineage": {
+    "downstream_assets": ["dbt.stg_orders", "dbt.fct_orders", "dbt.customer_ltv", "looker.executive_revenue_dashboard"],
+    "field_lineage": {"customer_id": ["dbt.stg_orders.customer_id"]}
+  },
+  "get_owners": {"owner": "urn:li:corpuser:maya-data-platform"},
+  "get_glossary_terms": {"terms": ["Customer Identifier"]},
+  "get_institutional_memory": {"documents": ["Northstar customer identity migration runbook"]}
+}

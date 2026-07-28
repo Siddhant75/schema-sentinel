@@ -1,0 +1,7 @@
+northstar_schema_sentinel:
+  target: dev
+  outputs:
+    dev:
+      type: duckdb
+      path: northstar.duckdb
+      threads: 1

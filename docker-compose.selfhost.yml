@@ -1,0 +1,31 @@
+name: schema-sentinel
+
+services:
+  schema-sentinel:
+    build:
+      context: .
+    image: schema-sentinel:local
+    env_file: .env
+    ports:
+      - "8000:8000"
+    environment:
+      # DataHub OSS is started separately with the official quickstart command.
+      DATAHUB_GMS_URL: ${DATAHUB_GMS_URL:-http://host.docker.internal:8080}
+      DATAHUB_MCP_TRANSPORT: ${DATAHUB_MCP_TRANSPORT:-fixture}
+      DATAHUB_MCP_URL: ${DATAHUB_MCP_URL:-}
+      DATAHUB_MCP_COMMAND: ${DATAHUB_MCP_COMMAND:-mcp-server-datahub}
+      DATAHUB_MCP_ARGS: ${DATAHUB_MCP_ARGS:-[]}
+      DATAHUB_TOKEN: ${DATAHUB_TOKEN:-}
+      GITHUB_TOKEN: ${GITHUB_TOKEN:-}
+      GITHUB_WRITE_ENABLED: ${GITHUB_WRITE_ENABLED:-false}
+      GITHUB_REPOSITORY_ALLOWLIST: ${GITHUB_REPOSITORY_ALLOWLIST:-}
+      GITHUB_BASE: ${GITHUB_BASE:-main}
+      SAFETY_CASE_DIR: /data/safety-cases
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+    volumes:
+      - schema-sentinel-safety-cases:/data/safety-cases
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
+volumes:
+  schema-sentinel-safety-cases:

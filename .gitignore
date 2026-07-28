@@ -1,0 +1,31 @@
+.env
+.env.*
+!.env.example
+__pycache__/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.venv/
+node_modules/
+web/.npm-cache/
+dist/
+build/
+coverage/
+htmlcov/
+.superpowers/
+.agents/
+.codex/
+# Private agent plans are not part of the public product or its reproducible
+# runtime. Judge-facing technical documentation remains under docs/.
+docs/superpowers/
+docs/internal/
+*.pyc
+*.duckdb
+fixtures/northstar_dbt/logs/
+fixtures/northstar_dbt/target/
+# dbt generates this local connection profile during validation; the portable
+# template is committed as profiles.yml.example instead.
+fixtures/northstar_dbt/profiles.yml
+schema_sentinel.egg-info/
+# Local immutable safety cases are runtime evidence, not repository fixtures.
+data/safety-cases/

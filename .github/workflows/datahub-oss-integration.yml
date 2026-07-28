@@ -1,0 +1,41 @@
+name: DataHub OSS integration
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "23 3 * * 1"
+
+permissions:
+  contents: read
+
+jobs:
+  seed-and-validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: python -m pip install --upgrade pip
+      - run: pip install ".[dev]" acryl-datahub
+      - name: Start the official DataHub OSS quickstart
+        run: datahub docker quickstart
+      - name: Wait for GMS
+        run: |
+          for retry in $(seq 1 30); do
+            curl --fail http://localhost:8080/health || true
+            if curl --fail --silent http://localhost:8080/health; then exit 0; fi
+            sleep 10
+          done
+          exit 1
+      - name: Seed and validate the Northstar fixture
+        env:
+          DATAHUB_GMS_URL: http://localhost:8080
+          DATAHUB_ALLOW_ANONYMOUS: "true"
+          RUN_OFFICIAL_STDIO_CONTRACT: "1"
+        run: |
+          python -m schema_sentinel.datahub_seed
+          python -m pytest tests/test_validation.py tests/test_mcp_context.py tests/test_stdio_contract.py tests/test_live_stdio_integration.py -q
+      - name: Verify the packaged official stdio MCP command is available
+        run: mcp-server-datahub --help

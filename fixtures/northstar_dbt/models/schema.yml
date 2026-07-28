@@ -1,0 +1,20 @@
+version: 2
+
+models:
+  - name: stg_orders_safe
+    columns:
+      - name: customer_id
+        tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: source('northstar', 'customer_identity_map')
+                field: customer_id
+  - name: stg_orders_unsafe
+    columns:
+      - name: customer_id
+        tests:
+          - relationships:
+              arguments:
+                to: source('northstar', 'customer_identity_map')
+                field: customer_id

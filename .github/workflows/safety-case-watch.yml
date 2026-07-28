@@ -1,0 +1,60 @@
+name: Schema Sentinel post-merge watch
+
+on:
+  pull_request:
+    types: [closed]
+  workflow_dispatch:
+    inputs:
+      case_path:
+        description: Path to a committed Schema Sentinel case JSON
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.pull_request.merged == true && startsWith(github.event.pull_request.head.ref, 'schema-sentinel/'))
+    runs-on: ubuntu-latest
+    env:
+      # A full immutable reference, for example
+      # docker.io/acme/schema-sentinel@sha256:<digest>. This belongs to the
+      # Schema Sentinel release, not to the demo repository that triggered us.
+      IMAGE_REF: ${{ vars.SCHEMA_SENTINEL_IMAGE_REF }}
+      CASE_PATH: ${{ inputs.case_path }}
+      DATAHUB_GMS_URL: ${{ secrets.DATAHUB_GMS_URL }}
+      DATAHUB_TOKEN: ${{ secrets.DATAHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Resolve merged safety case
+        if: github.event_name != 'workflow_dispatch'
+        run: echo "CASE_PATH=$(find .schema-sentinel/cases -name '*.json' -print -quit)" >> "$GITHUB_ENV"
+      - name: Verify prerequisites
+        run: |
+          test -n "$IMAGE_REF"
+          test -n "$CASE_PATH"
+          test -f "$CASE_PATH"
+      - name: Pull immutable release image
+        run: docker pull "$IMAGE_REF"
+      - name: Verify immutable safety case
+        run: |
+          watch_args=(
+            --case "/workspace/$CASE_PATH"
+            --receipt /workspace/schema-sentinel-verification-receipt.json
+          )
+          if [ -n "$DATAHUB_GMS_URL" ] && [ -n "$DATAHUB_TOKEN" ]; then
+            watch_args+=(--write-datahub)
+          fi
+          docker run --rm \
+            -v "$PWD:/workspace" \
+            -e DATAHUB_GMS_URL \
+            -e DATAHUB_TOKEN \
+            "$IMAGE_REF" \
+            python -m schema_sentinel.watch "${watch_args[@]}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: schema-sentinel-verification-receipt
+          path: schema-sentinel-verification-receipt.json
