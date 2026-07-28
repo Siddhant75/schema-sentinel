@@ -91,6 +91,47 @@ def test_rest_ingest_payload_wraps_an_aspect_as_datahub_generic_aspect() -> None
     assert aspect["fields"][1]["fieldPath"] == "customer_id"
 
 
+def test_rest_emitter_submits_generic_aspect_as_ingest_proposal_parameter(monkeypatch) -> None:
+    proposal = MetadataProposal(
+        entity_type="dataset",
+        entity_urn="urn:li:dataset:(urn:li:dataPlatform:postgres,orders,PROD)",
+        aspect_name="ownership",
+        aspect={"owners": []},
+    )
+    submitted_payloads: list[dict[str, object]] = []
+
+    class SuccessfulResponse:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+    def accept_request(request, **_kwargs):
+        submitted_payloads.append(json.loads(request.data.decode("utf-8")))
+        return SuccessfulResponse()
+
+    monkeypatch.setattr("schema_sentinel.datahub_seed.urlopen", accept_request)
+
+    DataHubRestEmitter("http://localhost:8080", token=None).emit(proposal)
+
+    assert submitted_payloads == [
+        {
+            "proposal": {
+                "entityType": "dataset",
+                "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:postgres,orders,PROD)",
+                "aspectName": "ownership",
+                "changeType": "UPSERT",
+                "aspect": {
+                    "value": '{"owners": []}',
+                    "contentType": "application/json",
+                },
+            },
+            "async": "false",
+        }
+    ]
+
+
 def test_rest_emitter_identifies_a_live_rejected_proposal(monkeypatch) -> None:
     proposal = MetadataProposal(
         entity_type="dataset",

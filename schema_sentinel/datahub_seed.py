@@ -61,7 +61,12 @@ class DataHubRestEmitter:
         self._token = token
 
     def emit(self, proposal: MetadataProposal) -> None:
-        payload = json.dumps(build_ingest_payload(proposal)).encode("utf-8")
+        payload = json.dumps(
+            {
+                "proposal": build_ingest_payload(proposal),
+                "async": "false",
+            }
+        ).encode("utf-8")
         headers = {"Content-Type": "application/json"}
         if self._token:
             headers["Authorization"] = f"Bearer {self._token}"
