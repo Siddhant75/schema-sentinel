@@ -3,13 +3,64 @@
 from __future__ import annotations
 
 import os
-import time
 
 import pytest
 
 from schema_sentinel.context import context_provider_from_environment
+from schema_sentinel.datahub_seed import OWNER
 from schema_sentinel.models import MigrationProposal, PolicyOutcome, RiskLevel
 from schema_sentinel.policy import evaluate_policy
+
+
+def test_seeded_datahub_oss_persists_and_resolves_owner_before_stdio() -> None:
+    """Isolate GMS ownership storage and graph resolution before starting MCP."""
+    if os.environ.get("RUN_OFFICIAL_STDIO_CONTRACT") != "1":
+        pytest.skip("run only in the disposable DataHub OSS integration workflow")
+
+    from datahub.ingestion.graph.client import DataHubGraph
+    from datahub.ingestion.graph.config import DatahubClientConfig
+    from datahub.metadata.schema_classes import CorpUserInfoClass
+
+    source_urn = "urn:li:dataset:(urn:li:dataPlatform:postgres,raw_orders,PROD)"
+    graph = DataHubGraph(DatahubClientConfig(server=os.environ["DATAHUB_GMS_URL"]))
+    ownership = graph.get_ownership(source_urn)
+
+    assert ownership is not None, "GMS did not persist raw_orders' ownership aspect"
+    assert OWNER in [owner.owner for owner in ownership.owners], (
+        "GMS persisted raw_orders' ownership aspect without the seeded owner"
+    )
+
+    owner_info = graph.get_aspect(OWNER, CorpUserInfoClass)
+    assert owner_info is not None, "GMS did not persist the seeded CorpUser"
+    assert owner_info.displayName == "Maya, Data Platform"
+
+    result = graph.execute_graphql(
+        """
+        query NorthstarOwner($urn: String!) {
+          entity(urn: $urn) {
+            ... on Dataset {
+              ownership {
+                owners {
+                  owner {
+                    ... on CorpUser { urn }
+                  }
+                }
+              }
+            }
+          }
+        }
+        """,
+        variables={"urn": source_urn},
+    )
+    owners = ((result.get("entity") or {}).get("ownership") or {}).get("owners") or []
+    graph_owner_urns = [
+        owner.get("owner", {}).get("urn")
+        for owner in owners
+        if isinstance(owner, dict) and isinstance(owner.get("owner"), dict)
+    ]
+    assert OWNER in graph_owner_urns, (
+        "GMS persisted ownership but did not materialize its OwnedBy relationship"
+    )
 
 
 def test_seeded_datahub_oss_is_analyzed_through_the_official_stdio_server() -> None:
@@ -26,40 +77,15 @@ def test_seeded_datahub_oss_is_analyzed_through_the_official_stdio_server() -> N
         repository="northstar/analytics",
     )
 
-    # GMS search indexing is asynchronous after the seed. Require the exact
-    # evidence that proves this fixture rather than treating an empty-but-valid
-    # MCP response as malformed or accepting it as a completed analysis.
-    deadline = time.monotonic() + 90
-    missing_evidence: list[str] = []
-    while time.monotonic() < deadline:
-        try:
-            candidate = provider.get_context(proposal)
-        except (RuntimeError, ValueError):
-            missing_evidence = ["MCP response"]
-        else:
-            missing_evidence = [
-                label
-                for label, present in (
-                    ("dataset owner", bool(candidate.owner)),
-                    ("Customer Identifier glossary", candidate.glossary_term == "Customer Identifier"),
-                    ("runbook document", bool(candidate.runbook_document)),
-                    ("customer_id field lineage", bool(candidate.field_lineage["customer_id"])),
-                )
-                if not present
-            ]
-            if not missing_evidence:
-                context = candidate
-                break
-        time.sleep(5)
-    else:
-        pytest.fail(
-            "DataHub search indexing did not expose the required seeded evidence: "
-            + ", ".join(missing_evidence)
-        )
+    # The preceding GMS probe proves ownership storage and graph resolution.
+    # Invoke the expensive stdio server once: a missing owner here is an MCP
+    # normalization problem, not an indexing condition to retry.
+    context = provider.get_context(proposal)
 
     decision = evaluate_policy(proposal, context)
     assert context.glossary_term == "Customer Identifier"
     assert context.runbook_document
     assert context.field_lineage["customer_id"]
+    assert context.owner
     assert decision.outcome is PolicyOutcome.PROPOSE_MIGRATION, decision.findings[0].explanation
     assert decision.risk_level is RiskLevel.HIGH

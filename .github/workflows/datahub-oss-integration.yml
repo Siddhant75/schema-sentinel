@@ -38,8 +38,10 @@ jobs:
           DATAHUB_GMS_URL: http://localhost:8080
           DATAHUB_ALLOW_ANONYMOUS: "true"
           RUN_OFFICIAL_STDIO_CONTRACT: "1"
+          LOGURU_LEVEL: WARNING
         run: |
           python -m schema_sentinel.datahub_seed
-          python -m pytest tests/test_validation.py tests/test_mcp_context.py tests/test_stdio_contract.py tests/test_live_stdio_integration.py -q --tb=short --disable-warnings
+          python -m pytest tests/test_live_stdio_integration.py::test_seeded_datahub_oss_persists_and_resolves_owner_before_stdio -q --tb=short --disable-warnings --maxfail=1
+          python -m pytest tests/test_validation.py tests/test_mcp_context.py tests/test_stdio_contract.py tests/test_live_stdio_integration.py::test_seeded_datahub_oss_is_analyzed_through_the_official_stdio_server -q --tb=short --disable-warnings --maxfail=1
       - name: Verify the packaged official stdio MCP command is available
         run: mcp-server-datahub --help
