@@ -422,7 +422,13 @@ def _official_lineage(
     downstream = lineage.get("downstreams")
     if not isinstance(downstream, Mapping):
         return [], []
-    results = _mappings(downstream.get("searchResults"), "downstream lineage results")
+    # The official MCP server removes empty arrays from GraphQL responses. An
+    # indexed-but-empty lineage query is therefore represented without this
+    # key, rather than with ``searchResults: []``.
+    raw_results = downstream.get("searchResults")
+    if raw_results is None:
+        return [], []
+    results = _mappings(raw_results, "downstream lineage results")
     downstream_assets: list[str] = []
     direct_field_lineage: list[str] = []
     for result in results:

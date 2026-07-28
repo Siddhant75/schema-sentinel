@@ -26,20 +26,35 @@ def test_seeded_datahub_oss_is_analyzed_through_the_official_stdio_server() -> N
         repository="northstar/analytics",
     )
 
-    # GMS search indexing is asynchronous after the seed. Retrying here keeps
-    # the workflow focused on the real stdio contract rather than timing.
-    error: Exception | None = None
-    for attempt in range(5):
+    # GMS search indexing is asynchronous after the seed. Require the exact
+    # evidence that proves this fixture rather than treating an empty-but-valid
+    # MCP response as malformed or accepting it as a completed analysis.
+    deadline = time.monotonic() + 90
+    missing_evidence: list[str] = []
+    while time.monotonic() < deadline:
         try:
-            context = provider.get_context(proposal)
-            break
-        except (RuntimeError, ValueError) as caught:
-            error = caught
-            if attempt == 4:
-                raise
-            time.sleep(3)
-    else:  # pragma: no cover - the loop either breaks or raises
-        raise AssertionError("DataHub stdio analysis did not return a context") from error
+            candidate = provider.get_context(proposal)
+        except (RuntimeError, ValueError):
+            missing_evidence = ["MCP response"]
+        else:
+            missing_evidence = [
+                label
+                for label, present in (
+                    ("Customer Identifier glossary", candidate.glossary_term == "Customer Identifier"),
+                    ("runbook document", bool(candidate.runbook_document)),
+                    ("customer_id field lineage", bool(candidate.field_lineage["customer_id"])),
+                )
+                if not present
+            ]
+            if not missing_evidence:
+                context = candidate
+                break
+        time.sleep(5)
+    else:
+        pytest.fail(
+            "DataHub search indexing did not expose the required seeded evidence: "
+            + ", ".join(missing_evidence)
+        )
 
     decision = evaluate_policy(proposal, context)
     assert context.glossary_term == "Customer Identifier"

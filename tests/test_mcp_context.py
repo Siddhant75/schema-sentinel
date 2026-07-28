@@ -205,3 +205,31 @@ def test_missing_official_governance_evidence_is_normalized_to_review_required()
     assert context.glossary_term == ""
     assert context.runbook_document == ""
     assert evaluate_policy(proposal, context).outcome is PolicyOutcome.REVIEW_REQUIRED
+
+
+def test_official_empty_downstream_search_results_are_normalized_to_no_lineage() -> None:
+    """The official MCP cleaner omits an empty searchResults list."""
+    proposal = MigrationProposal(
+        source_dataset_urn="urn:li:dataset:(urn:li:dataPlatform:postgres,raw_orders,PROD)",
+        removed_field="customer_id",
+        replacement_field="shopper_id",
+        repository="northstar/analytics",
+    )
+    client = RecordedMcpClient(
+        {
+            "list_schema_fields": {
+                "fields": [
+                    {"fieldPath": "customer_id", "nativeDataType": "uuid"},
+                    {"fieldPath": "shopper_id", "nativeDataType": "bigint"},
+                ]
+            },
+            "get_lineage": {"downstreams": {"total": 0}},
+            "get_entities": {},
+            "search_documents": {},
+        }
+    )
+
+    context = OfficialDataHubMcpContextProvider(client).get_context(proposal)
+
+    assert context.downstream_assets == []
+    assert context.field_lineage["customer_id"] == []

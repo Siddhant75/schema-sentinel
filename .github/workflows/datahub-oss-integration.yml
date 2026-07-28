@@ -36,6 +36,6 @@ jobs:
           RUN_OFFICIAL_STDIO_CONTRACT: "1"
         run: |
           python -m schema_sentinel.datahub_seed
-          python -m pytest tests/test_validation.py tests/test_mcp_context.py tests/test_stdio_contract.py tests/test_live_stdio_integration.py -q
+          python -m pytest tests/test_validation.py tests/test_mcp_context.py tests/test_stdio_contract.py tests/test_live_stdio_integration.py -q --tb=short --disable-warnings
       - name: Verify the packaged official stdio MCP command is available
         run: mcp-server-datahub --help
