@@ -1,7 +1,11 @@
 import json
+from io import BytesIO
+from urllib.error import HTTPError
 
 from schema_sentinel.datahub_seed import (
     DataHubConfigurationError,
+    DataHubRestEmitter,
+    MetadataProposal,
     RecordingMetadataEmitter,
     build_ingest_payload,
     seed_northstar_from_environment,
@@ -85,3 +89,33 @@ def test_rest_ingest_payload_wraps_an_aspect_as_datahub_generic_aspect() -> None
     aspect = json.loads(payload["aspect"]["value"])
     assert aspect["schemaName"] == "raw_orders"
     assert aspect["fields"][1]["fieldPath"] == "customer_id"
+
+
+def test_rest_emitter_identifies_a_live_rejected_proposal(monkeypatch) -> None:
+    proposal = MetadataProposal(
+        entity_type="dataset",
+        entity_urn="urn:li:dataset:(urn:li:dataPlatform:postgres,orders,PROD)",
+        aspect_name="ownership",
+        aspect={"owners": []},
+    )
+
+    def reject_request(*_args, **_kwargs):
+        raise HTTPError(
+            url="http://localhost:8080/aspects?action=ingestProposal",
+            code=400,
+            msg="Bad Request",
+            hdrs=None,
+            fp=BytesIO(b'{"message":"owner type is invalid"}'),
+        )
+
+    monkeypatch.setattr("schema_sentinel.datahub_seed.urlopen", reject_request)
+
+    with pytest.raises(
+        RuntimeError,
+        match=(
+            r"DataHub rejected dataset "
+            r"urn:li:dataset:\(urn:li:dataPlatform:postgres,orders,PROD\) "
+            r"aspect ownership with HTTP 400: owner type is invalid"
+        ),
+    ):
+        DataHubRestEmitter("http://localhost:8080", token=None).emit(proposal)

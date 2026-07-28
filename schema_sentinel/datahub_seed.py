@@ -11,6 +11,7 @@ import json
 import os
 from dataclasses import dataclass
 from typing import Mapping, Protocol
+from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 from schema_sentinel.fixture import RAW_ORDERS_URN
@@ -70,8 +71,24 @@ class DataHubRestEmitter:
             headers=headers,
             method="POST",
         )
-        with urlopen(request, timeout=15):
-            pass
+        try:
+            with urlopen(request, timeout=15):
+                pass
+        except HTTPError as error:
+            response_body = error.read().decode("utf-8", errors="replace")
+            try:
+                response = json.loads(response_body)
+            except json.JSONDecodeError:
+                response = response_body
+            if isinstance(response, dict):
+                reason = str(response.get("message") or response.get("error") or response_body)
+            else:
+                reason = str(response)
+            reason = " ".join(reason.split())[:500]
+            raise RuntimeError(
+                f"DataHub rejected {proposal.entity_type} {proposal.entity_urn} "
+                f"aspect {proposal.aspect_name} with HTTP {error.code}: {reason}"
+            ) from error
 
 
 def dataset_urn(name: str) -> str:
