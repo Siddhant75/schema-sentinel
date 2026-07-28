@@ -189,6 +189,47 @@ def test_seed_creates_the_glossary_term_before_its_schema_field_association() ->
     assert term_index < raw_orders_schema_index
 
 
+def test_seed_creates_the_referenced_dataset_owner_before_ownership() -> None:
+    emitter = RecordingMetadataEmitter()
+    seed_northstar_from_environment(
+        {
+            "DATAHUB_GMS_URL": "http://datahub.example:8080",
+            "DATAHUB_TOKEN": "test-token",
+        },
+        emitter,
+    )
+
+    owner_proposals = [
+        proposal
+        for proposal in emitter.proposals
+        if proposal.entity_urn == "urn:li:corpuser:maya-data-platform"
+    ]
+    ownership_index = next(
+        index
+        for index, proposal in enumerate(emitter.proposals)
+        if proposal.entity_urn.endswith(",raw_orders,PROD)")
+        and proposal.aspect_name == "ownership"
+    )
+
+    assert [proposal.aspect_name for proposal in owner_proposals] == [
+        "corpUserInfo",
+        "corpUserStatus",
+        "status",
+    ]
+    assert owner_proposals[0].entity_type == "corpuser"
+    assert owner_proposals[0].aspect == {
+        "active": True,
+        "displayName": "Maya, Data Platform",
+        "system": False,
+    }
+    assert owner_proposals[1].aspect == {
+        "status": "ACTIVE",
+        "lastModified": {"time": 1785196800000, "actor": "urn:li:corpuser:__ingestion"},
+    }
+    assert owner_proposals[2].aspect == {"removed": False}
+    assert max(emitter.proposals.index(proposal) for proposal in owner_proposals) < ownership_index
+
+
 def test_seed_institutional_memory_elements_include_creation_stamps() -> None:
     emitter = RecordingMetadataEmitter()
     seed_northstar_from_environment(

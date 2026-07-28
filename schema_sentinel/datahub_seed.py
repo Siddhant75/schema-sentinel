@@ -20,6 +20,7 @@ from schema_sentinel.fixture import RAW_ORDERS_URN
 PROD = "PROD"
 POSTGRES = "urn:li:dataPlatform:postgres"
 OWNER = "urn:li:corpuser:maya-data-platform"
+OWNER_DISPLAY_NAME = "Maya, Data Platform"
 INGESTION_ACTOR = "urn:li:corpuser:__ingestion"
 SEED_TIMESTAMP_MS = 1785196800000
 CUSTOMER_IDENTIFIER_TERM = "urn:li:glossaryTerm:CustomerIdentifier"
@@ -112,6 +113,20 @@ def build_northstar_proposals() -> list[MetadataProposal]:
     dashboard = "urn:li:dashboard:looker-executive-revenue"
     proposals: list[MetadataProposal] = []
 
+    # Ownership relations resolve through CorpUser entities. Seed the synthetic
+    # owner before any dataset ownership aspect references its URN.
+    proposals.extend([
+        _proposal("corpuser", OWNER, "corpUserInfo", {
+            "active": True,
+            "displayName": OWNER_DISPLAY_NAME,
+            "system": False,
+        }),
+        _proposal("corpuser", OWNER, "corpUserStatus", {
+            "status": "ACTIVE",
+            "lastModified": _audit_stamp(),
+        }),
+        _proposal("corpuser", OWNER, "status", {"removed": False}),
+    ])
     # Create the referenced glossary entity before its associations. The
     # official list_schema_fields MCP tool reads field-level term metadata.
     proposals.append(_proposal("glossaryTerm", CUSTOMER_IDENTIFIER_TERM, "glossaryTermInfo", {

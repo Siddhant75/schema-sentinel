@@ -40,6 +40,7 @@ def test_seeded_datahub_oss_is_analyzed_through_the_official_stdio_server() -> N
             missing_evidence = [
                 label
                 for label, present in (
+                    ("dataset owner", bool(candidate.owner)),
                     ("Customer Identifier glossary", candidate.glossary_term == "Customer Identifier"),
                     ("runbook document", bool(candidate.runbook_document)),
                     ("customer_id field lineage", bool(candidate.field_lineage["customer_id"])),
@@ -60,5 +61,5 @@ def test_seeded_datahub_oss_is_analyzed_through_the_official_stdio_server() -> N
     assert context.glossary_term == "Customer Identifier"
     assert context.runbook_document
     assert context.field_lineage["customer_id"]
-    assert decision.outcome is PolicyOutcome.PROPOSE_MIGRATION
+    assert decision.outcome is PolicyOutcome.PROPOSE_MIGRATION, decision.findings[0].explanation
     assert decision.risk_level is RiskLevel.HIGH
