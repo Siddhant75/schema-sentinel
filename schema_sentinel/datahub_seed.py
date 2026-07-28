@@ -112,12 +112,19 @@ def build_northstar_proposals() -> list[MetadataProposal]:
     dashboard = "urn:li:dashboard:looker-executive-revenue"
     proposals: list[MetadataProposal] = []
 
+    # Create the referenced glossary entity before its associations. The
+    # official list_schema_fields MCP tool reads field-level term metadata.
+    proposals.append(_proposal("glossaryTerm", CUSTOMER_IDENTIFIER_TERM, "glossaryTermInfo", {
+        "name": "Customer Identifier",
+        "definition": "The CRM UUID used to identify a Northstar customer across analytics assets.",
+        "termSource": "INTERNAL",
+    }))
     proposals.extend(_dataset_proposals(raw_orders, "raw_orders", [
         ("order_id", "integer", "Northstar order identifier"),
         ("customer_id", "uuid", "Customer Identifier: CRM UUID"),
         ("shopper_id", "bigint", "Commerce platform numeric shopper identifier"),
         ("order_total", "decimal", "Order total in USD"),
-    ]))
+    ], field_glossary_terms={"customer_id": CUSTOMER_IDENTIFIER_TERM}))
     proposals.extend(_dataset_proposals(identity_map, "customer_identity_map", [
         ("shopper_id", "bigint", "Commerce platform numeric shopper identifier"),
         ("customer_id", "uuid", "Customer Identifier: CRM UUID"),
@@ -179,11 +186,6 @@ def build_northstar_proposals() -> list[MetadataProposal]:
         }),
         _proposal("document", PRECEDENT_DOCUMENT_URN, "subTypes", {"typeNames": ["Runbook"]}),
     ])
-    proposals.append(_proposal("glossaryTerm", CUSTOMER_IDENTIFIER_TERM, "glossaryTermInfo", {
-        "name": "Customer Identifier",
-        "definition": "The CRM UUID used to identify a Northstar customer across analytics assets.",
-        "termSource": "INTERNAL",
-    }))
     proposals.append(_proposal("tag", "urn:li:tag:SchemaSentinelHighRisk", "tagProperties", {
         "name": "SchemaSentinelHighRisk",
         "description": "High-risk schema migration reviewed by Schema Sentinel.",
@@ -230,8 +232,12 @@ def seed_northstar_from_environment(
 
 
 def _dataset_proposals(
-    urn: str, name: str, fields: list[tuple[str, str, str]]
+    urn: str,
+    name: str,
+    fields: list[tuple[str, str, str]],
+    field_glossary_terms: Mapping[str, str] | None = None,
 ) -> list[MetadataProposal]:
+    field_glossary_terms = field_glossary_terms or {}
     return [
         _proposal("dataset", urn, "schemaMetadata", {
             "schemaName": name,
@@ -249,6 +255,11 @@ def _dataset_proposals(
                     "type": {
                         "type": {"com.linkedin.schema.StringType": {}},
                     },
+                    **(
+                        {"glossaryTerms": _glossary_terms(field_glossary_terms[field_name])}
+                        if field_name in field_glossary_terms
+                        else {}
+                    ),
                 }
                 for field_name, native_type, description in fields
             ],
@@ -282,6 +293,10 @@ def _lineage(
 
 def _audit_stamp() -> dict[str, object]:
     return {"time": SEED_TIMESTAMP_MS, "actor": INGESTION_ACTOR}
+
+
+def _glossary_terms(term_urn: str) -> dict[str, object]:
+    return {"terms": [{"urn": term_urn}], "auditStamp": _audit_stamp()}
 
 
 def _schema_field_urn(dataset: str, field: str) -> str:

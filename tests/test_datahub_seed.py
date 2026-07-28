@@ -139,6 +139,56 @@ def test_seed_glossary_association_includes_a_term_urn_and_audit_stamp() -> None
     }
 
 
+def test_seed_attaches_customer_identifier_to_the_customer_id_schema_field() -> None:
+    emitter = RecordingMetadataEmitter()
+    seed_northstar_from_environment(
+        {
+            "DATAHUB_GMS_URL": "http://datahub.example:8080",
+            "DATAHUB_TOKEN": "test-token",
+        },
+        emitter,
+    )
+
+    schema = next(
+        proposal
+        for proposal in emitter.proposals
+        if proposal.entity_urn.endswith(",raw_orders,PROD)")
+        and proposal.aspect_name == "schemaMetadata"
+    )
+    customer_id = next(field for field in schema.aspect["fields"] if field["fieldPath"] == "customer_id")
+
+    assert customer_id["glossaryTerms"] == {
+        "terms": [{"urn": "urn:li:glossaryTerm:CustomerIdentifier"}],
+        "auditStamp": {"time": 1785196800000, "actor": "urn:li:corpuser:__ingestion"},
+    }
+
+
+def test_seed_creates_the_glossary_term_before_its_schema_field_association() -> None:
+    emitter = RecordingMetadataEmitter()
+    seed_northstar_from_environment(
+        {
+            "DATAHUB_GMS_URL": "http://datahub.example:8080",
+            "DATAHUB_TOKEN": "test-token",
+        },
+        emitter,
+    )
+
+    term_index = next(
+        index
+        for index, proposal in enumerate(emitter.proposals)
+        if proposal.entity_urn == "urn:li:glossaryTerm:CustomerIdentifier"
+        and proposal.aspect_name == "glossaryTermInfo"
+    )
+    raw_orders_schema_index = next(
+        index
+        for index, proposal in enumerate(emitter.proposals)
+        if proposal.entity_urn.endswith(",raw_orders,PROD)")
+        and proposal.aspect_name == "schemaMetadata"
+    )
+
+    assert term_index < raw_orders_schema_index
+
+
 def test_seed_institutional_memory_elements_include_creation_stamps() -> None:
     emitter = RecordingMetadataEmitter()
     seed_northstar_from_environment(
@@ -200,7 +250,13 @@ def test_rest_ingest_payload_wraps_an_aspect_as_datahub_generic_aspect() -> None
         emitter,
     )
 
-    payload = build_ingest_payload(emitter.proposals[0])
+    schema = next(
+        proposal
+        for proposal in emitter.proposals
+        if proposal.entity_urn.endswith(",raw_orders,PROD)")
+        and proposal.aspect_name == "schemaMetadata"
+    )
+    payload = build_ingest_payload(schema)
 
     assert payload["changeType"] == "UPSERT"
     assert payload["aspect"]["contentType"] == "application/json"
