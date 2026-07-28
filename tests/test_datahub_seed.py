@@ -70,8 +70,14 @@ def test_seed_emits_fine_grained_lineage_for_customer_identifier() -> None:
         and proposal.aspect_name == "upstreamLineage"
     )
     fine_grained = lineage.aspect["fineGrainedLineages"]
-    assert fine_grained[0]["upstreams"] == ["customer_id"]
-    assert fine_grained[0]["downstreams"] == ["customer_id"]
+    assert fine_grained[0]["upstreams"] == [
+        "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:postgres,raw_orders,PROD),customer_id)"
+    ]
+    assert fine_grained[0]["downstreams"] == [
+        "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:postgres,stg_orders,PROD),customer_id)"
+    ]
+    assert "upstreamField" not in fine_grained[0]
+    assert "downstreamField" not in fine_grained[0]
     assert "raw_orders" in lineage.aspect["upstreams"][0]["dataset"]
 
 
@@ -88,7 +94,7 @@ def test_seed_schema_metadata_includes_required_platform_schema_union() -> None:
     schema = next(proposal for proposal in emitter.proposals if proposal.aspect_name == "schemaMetadata")
 
     assert schema.aspect["platformSchema"] == {
-        "com.linkedin.pegasus2avro.schema.OtherSchema": {"rawSchema": ""}
+        "com.linkedin.schema.OtherSchema": {"rawSchema": ""}
     }
 
 
@@ -106,7 +112,84 @@ def test_seed_schema_fields_use_datahub_string_type_union() -> None:
     first_field = schema.aspect["fields"][0]
 
     assert first_field["type"] == {
-        "type": {"com.linkedin.pegasus2avro.schema.StringType": {}}
+        "type": {"com.linkedin.schema.StringType": {}}
+    }
+
+
+def test_seed_glossary_association_includes_a_term_urn_and_audit_stamp() -> None:
+    emitter = RecordingMetadataEmitter()
+    seed_northstar_from_environment(
+        {
+            "DATAHUB_GMS_URL": "http://datahub.example:8080",
+            "DATAHUB_TOKEN": "test-token",
+        },
+        emitter,
+    )
+
+    glossary_terms = next(
+        proposal for proposal in emitter.proposals if proposal.aspect_name == "glossaryTerms"
+    )
+
+    assert glossary_terms.aspect["terms"] == [
+        {"urn": "urn:li:glossaryTerm:CustomerIdentifier"}
+    ]
+    assert glossary_terms.aspect["auditStamp"] == {
+        "time": 1785196800000,
+        "actor": "urn:li:corpuser:__ingestion",
+    }
+
+
+def test_seed_institutional_memory_elements_include_creation_stamps() -> None:
+    emitter = RecordingMetadataEmitter()
+    seed_northstar_from_environment(
+        {
+            "DATAHUB_GMS_URL": "http://datahub.example:8080",
+            "DATAHUB_TOKEN": "test-token",
+        },
+        emitter,
+    )
+
+    memory = next(proposal for proposal in emitter.proposals if proposal.aspect_name == "institutionalMemory")
+
+    assert [element["createStamp"] for element in memory.aspect["elements"]] == [
+        {"time": 1785196800000, "actor": "urn:li:corpuser:__ingestion"},
+        {"time": 1785196800000, "actor": "urn:li:corpuser:__ingestion"},
+    ]
+
+
+def test_seed_glossary_term_declares_internal_source() -> None:
+    emitter = RecordingMetadataEmitter()
+    seed_northstar_from_environment(
+        {
+            "DATAHUB_GMS_URL": "http://datahub.example:8080",
+            "DATAHUB_TOKEN": "test-token",
+        },
+        emitter,
+    )
+
+    term = next(proposal for proposal in emitter.proposals if proposal.aspect_name == "glossaryTermInfo")
+
+    assert term.aspect["termSource"] == "INTERNAL"
+
+
+def test_seed_dashboard_includes_required_description_and_audit_stamps() -> None:
+    emitter = RecordingMetadataEmitter()
+    seed_northstar_from_environment(
+        {
+            "DATAHUB_GMS_URL": "http://datahub.example:8080",
+            "DATAHUB_TOKEN": "test-token",
+        },
+        emitter,
+    )
+
+    dashboard = next(proposal for proposal in emitter.proposals if proposal.aspect_name == "dashboardInfo")
+
+    assert dashboard.aspect["description"] == (
+        "Synthetic executive dashboard for revenue and customer lifetime value."
+    )
+    assert dashboard.aspect["lastModified"] == {
+        "created": {"time": 1785196800000, "actor": "urn:li:corpuser:__ingestion"},
+        "lastModified": {"time": 1785196800000, "actor": "urn:li:corpuser:__ingestion"},
     }
 
 

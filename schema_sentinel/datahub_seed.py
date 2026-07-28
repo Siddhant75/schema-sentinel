@@ -20,6 +20,8 @@ from schema_sentinel.fixture import RAW_ORDERS_URN
 PROD = "PROD"
 POSTGRES = "urn:li:dataPlatform:postgres"
 OWNER = "urn:li:corpuser:maya-data-platform"
+INGESTION_ACTOR = "urn:li:corpuser:__ingestion"
+SEED_TIMESTAMP_MS = 1785196800000
 CUSTOMER_IDENTIFIER_TERM = "urn:li:glossaryTerm:CustomerIdentifier"
 RUNBOOK_URL = "https://example.invalid/northstar/customer-identity-migration"
 PRECEDENT_URL = "https://example.invalid/northstar/customer-identity-precedent"
@@ -127,14 +129,19 @@ def build_northstar_proposals() -> list[MetadataProposal]:
             ("order_total", "decimal", "Order total in USD"),
         ]))
 
-    proposals.append(_proposal("dataset", raw_orders, "glossaryTerms", {"terms": [CUSTOMER_IDENTIFIER_TERM]}))
+    proposals.append(_proposal("dataset", raw_orders, "glossaryTerms", {
+        "terms": [{"urn": CUSTOMER_IDENTIFIER_TERM}],
+        "auditStamp": _audit_stamp(),
+    }))
     proposals.append(_proposal("dataset", raw_orders, "institutionalMemory", {
         "elements": [{
             "description": "Northstar customer identity migration runbook",
             "url": RUNBOOK_URL,
+            "createStamp": _audit_stamp(),
         }, {
             "description": "Northstar CRM identity compatibility migration precedent",
             "url": PRECEDENT_URL,
+            "createStamp": _audit_stamp(),
         }]
     }))
     proposals.extend([
@@ -149,8 +156,8 @@ def build_northstar_proposals() -> list[MetadataProposal]:
                     "customer_identity_map before changing downstream dbt contracts."
                 )
             },
-            "created": {"time": 1785196800000, "actor": "urn:li:corpuser:__ingestion"},
-            "lastModified": {"time": 1785196800000, "actor": "urn:li:corpuser:__ingestion"},
+            "created": _audit_stamp(),
+            "lastModified": _audit_stamp(),
             "relatedAssets": [{"asset": raw_orders}],
             "relatedDocuments": [{"document": PRECEDENT_DOCUMENT_URN}],
         }),
@@ -166,8 +173,8 @@ def build_northstar_proposals() -> list[MetadataProposal]:
                     "customer_identity_map while downstream dbt consumers migrate."
                 )
             },
-            "created": {"time": 1785196800000, "actor": "urn:li:corpuser:__ingestion"},
-            "lastModified": {"time": 1785196800000, "actor": "urn:li:corpuser:__ingestion"},
+            "created": _audit_stamp(),
+            "lastModified": _audit_stamp(),
             "relatedAssets": [{"asset": raw_orders}],
         }),
         _proposal("document", PRECEDENT_DOCUMENT_URN, "subTypes", {"typeNames": ["Runbook"]}),
@@ -175,6 +182,7 @@ def build_northstar_proposals() -> list[MetadataProposal]:
     proposals.append(_proposal("glossaryTerm", CUSTOMER_IDENTIFIER_TERM, "glossaryTermInfo", {
         "name": "Customer Identifier",
         "definition": "The CRM UUID used to identify a Northstar customer across analytics assets.",
+        "termSource": "INTERNAL",
     }))
     proposals.append(_proposal("tag", "urn:li:tag:SchemaSentinelHighRisk", "tagProperties", {
         "name": "SchemaSentinelHighRisk",
@@ -184,7 +192,14 @@ def build_northstar_proposals() -> list[MetadataProposal]:
         _lineage(stg_orders, raw_orders, ["customer_id"], ["customer_id"]),
         _lineage(fct_orders, stg_orders, ["customer_id"], ["customer_id"]),
         _lineage(customer_ltv, fct_orders, ["customer_id"], ["customer_id"]),
-        _proposal("dashboard", dashboard, "dashboardInfo", {"title": "Executive Revenue Dashboard"}),
+        _proposal("dashboard", dashboard, "dashboardInfo", {
+            "title": "Executive Revenue Dashboard",
+            "description": "Synthetic executive dashboard for revenue and customer lifetime value.",
+            "lastModified": {
+                "created": _audit_stamp(),
+                "lastModified": _audit_stamp(),
+            },
+        }),
         _proposal("dashboard", dashboard, "upstreamLineage", {
             "upstreams": [{"dataset": fct_orders, "type": "TRANSFORMED"}],
             "fineGrainedLineages": [],
@@ -224,7 +239,7 @@ def _dataset_proposals(
             "version": 0,
             "hash": f"northstar-{name}-v1",
             "platformSchema": {
-                "com.linkedin.pegasus2avro.schema.OtherSchema": {"rawSchema": ""},
+                "com.linkedin.schema.OtherSchema": {"rawSchema": ""},
             },
             "fields": [
                 {
@@ -232,7 +247,7 @@ def _dataset_proposals(
                     "nativeDataType": native_type,
                     "description": description,
                     "type": {
-                        "type": {"com.linkedin.pegasus2avro.schema.StringType": {}},
+                        "type": {"com.linkedin.schema.StringType": {}},
                     },
                 }
                 for field_name, native_type, description in fields
@@ -256,15 +271,21 @@ def _lineage(
         "upstreams": [{"dataset": upstream, "type": "TRANSFORMED"}],
         "fineGrainedLineages": [{
             "upstreamType": "FIELD_SET",
-            "upstreamField": "",
             "downstreamType": "FIELD_SET",
-            "downstreamField": "",
-            "upstreams": upstream_fields,
-            "downstreams": downstream_fields,
+            "upstreams": [_schema_field_urn(upstream, field) for field in upstream_fields],
+            "downstreams": [_schema_field_urn(downstream, field) for field in downstream_fields],
             "transformOperation": "IDENTITY",
             "confidenceScore": 1.0,
         }],
     })
+
+
+def _audit_stamp() -> dict[str, object]:
+    return {"time": SEED_TIMESTAMP_MS, "actor": INGESTION_ACTOR}
+
+
+def _schema_field_urn(dataset: str, field: str) -> str:
+    return f"urn:li:schemaField:({dataset},{field})"
 
 
 def _proposal(
