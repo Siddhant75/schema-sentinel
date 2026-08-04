@@ -70,6 +70,8 @@ def test_seed_emits_fine_grained_lineage_for_customer_identifier() -> None:
         and proposal.aspect_name == "upstreamLineage"
     )
     fine_grained = lineage.aspect["fineGrainedLineages"]
+    assert fine_grained[0]["upstreamType"] == "FIELD_SET"
+    assert fine_grained[0]["downstreamType"] == "FIELD"
     assert fine_grained[0]["upstreams"] == [
         "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:postgres,raw_orders,PROD),customer_id)"
     ]

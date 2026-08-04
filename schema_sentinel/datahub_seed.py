@@ -297,7 +297,7 @@ def _lineage(
         "upstreams": [{"dataset": upstream, "type": "TRANSFORMED"}],
         "fineGrainedLineages": [{
             "upstreamType": "FIELD_SET",
-            "downstreamType": "FIELD_SET",
+            "downstreamType": "FIELD",
             "upstreams": [_schema_field_urn(upstream, field) for field in upstream_fields],
             "downstreams": [_schema_field_urn(downstream, field) for field in downstream_fields],
             "transformOperation": "IDENTITY",
