@@ -21,10 +21,24 @@ jobs:
       - run: pip install ".[dev]"
       - name: Start the official DataHub OSS quickstart
         run: |
-          if ! datahub docker quickstart --version v1.5.0.6 > "$RUNNER_TEMP/datahub-quickstart.log" 2>&1; then
-            tail -n 120 "$RUNNER_TEMP/datahub-quickstart.log"
-            exit 1
+          quickstart_log="$RUNNER_TEMP/datahub-quickstart.log"
+          if datahub docker quickstart --version v1.6.0 --dump-logs-on-failure > "$quickstart_log" 2>&1; then
+            tail -n 30 "$quickstart_log"
+            exit 0
           fi
+
+          echo "::error::DataHub OSS quickstart failed before GMS became available."
+          echo "::group::system-update-quickstart diagnostics"
+          docker inspect --format '{{json .State}}' datahub-system-update-quickstart-1 || true
+          docker logs --tail 240 datahub-system-update-quickstart-1 2>&1 || true
+          echo "::endgroup::"
+          echo "::group::bounded quickstart summary"
+          grep -Ei 'error|exception|caused by|failed|failure|unhealthy|no space|killed|denied|timeout|timed out' "$quickstart_log" | tail -n 120 || true
+          docker ps -a --format 'table {{.Names}}\t{{.Status}}' || true
+          docker system df || true
+          df -h / || true
+          echo "::endgroup::"
+          exit 1
       - name: Wait for GMS
         run: |
           for retry in $(seq 1 30); do
