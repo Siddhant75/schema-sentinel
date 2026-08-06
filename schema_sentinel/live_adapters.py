@@ -8,7 +8,16 @@ from os import environ
 from typing import Mapping, Protocol, cast
 from urllib.request import Request, urlopen
 
-from schema_sentinel.datahub_seed import DataHubRestEmitter, MetadataEmitter, MetadataProposal
+from datahub.emitter.rest_emitter import DatahubRestEmitter
+from datahub.metadata.schema_classes import (
+    AuditStampClass,
+    InstitutionalMemoryMetadataClass,
+    MetadataChangeProposalClass,
+    TagAssociationClass,
+)
+from datahub.specific.aspect_helpers.institutional_memory import HasInstitutionalMemoryPatch
+from datahub.specific.dataset import DatasetPatchBuilder
+
 from schema_sentinel.models import PublicationReceipt, SafetyCase
 from schema_sentinel.safety_case import canonical_json, render_safety_case_markdown
 from schema_sentinel.service import DataHubWriter, GitHubPublisher
@@ -41,6 +50,14 @@ class UrllibJsonTransport:
         )
         with urlopen(request, timeout=20) as response:
             return cast(dict[str, object], json.loads(response.read().decode("utf-8")))
+
+
+class DataHubPatchEmitter(Protocol):
+    def emit(self, proposal: MetadataChangeProposalClass) -> None: ...
+
+
+class SchemaSentinelDatasetPatchBuilder(HasInstitutionalMemoryPatch, DatasetPatchBuilder):
+    """Dataset patch builder with DataHub's institutional-memory helper mixed in."""
 
 
 class GitHubRestPublisher:
@@ -123,51 +140,48 @@ class GitHubRestPublisher:
 
 
 class DataHubMigrationWriter:
-    """Writes a non-sensitive case reference after GitHub publication succeeds."""
+    """Adds non-sensitive case metadata without replacing existing DataHub aspects."""
 
-    def __init__(self, emitter: MetadataEmitter) -> None:
+    def __init__(self, emitter: DataHubPatchEmitter) -> None:
         self._emitter = emitter
 
     def write_safety_case(self, safety_case: SafetyCase, publication: PublicationReceipt) -> None:
         risk = safety_case.decision.risk_level.value if safety_case.decision.risk_level else "REVIEW_REQUIRED"
-        self._emitter.emit(MetadataProposal(
-            "dataset", safety_case.proposal.source_dataset_urn, "institutionalMemory", {
-                "elements": [{
-                    "description": (
-                        f"Schema Sentinel safety case {safety_case.id}: {risk}; "
-                        f"hash {safety_case.case_hash}; PR {publication.pr_url}"
-                    ),
-                    "url": publication.pr_url,
-                }],
-            }
+        builder = SchemaSentinelDatasetPatchBuilder(safety_case.proposal.source_dataset_urn)
+        builder.add_institutional_memory(InstitutionalMemoryMetadataClass(
+            description=(
+                f"Schema Sentinel safety case {safety_case.id}: {risk}; "
+                f"hash {safety_case.case_hash}; PR {publication.pr_url}"
+            ),
+            url=publication.pr_url,
+            createStamp=AuditStampClass(
+                time=int(safety_case.created_at.timestamp() * 1000),
+                actor="urn:li:corpuser:datahub",
+            ),
         ))
-        self._emitter.emit(MetadataProposal(
-            "dataset", safety_case.proposal.source_dataset_urn, "globalTags", {
-                "tags": [{"tag": "urn:li:tag:SchemaSentinelHighRisk"}],
-            }
-        ))
-        self._emitter.emit(MetadataProposal(
-            "dataset", safety_case.proposal.source_dataset_urn, "datasetProperties", {
-                "customProperties": {
-                    "schema-sentinel.migration-risk": risk,
-                    "schema-sentinel.case-hash": safety_case.case_hash,
-                    "schema-sentinel.policy-version": safety_case.decision.policy_version,
-                    "schema-sentinel.pr-url": publication.pr_url,
-                    "schema-sentinel.commit-sha": publication.commit_sha,
-                    "schema-sentinel.verification-status": "PENDING",
-                },
-            }
-        ))
+        if risk == "HIGH":
+            builder.add_tag(TagAssociationClass(tag="urn:li:tag:SchemaSentinelHighRisk"))
+        builder.add_custom_properties({
+            "schema-sentinel.migration-risk": risk,
+            "schema-sentinel.case-hash": safety_case.case_hash,
+            "schema-sentinel.policy-version": safety_case.decision.policy_version,
+            "schema-sentinel.pr-url": publication.pr_url,
+            "schema-sentinel.commit-sha": publication.commit_sha,
+            "schema-sentinel.verification-status": "PENDING",
+        })
+        self._emit(builder)
 
     def write_verification_status(self, dataset_urn: str, case_hash: str, status: str) -> None:
-        self._emitter.emit(MetadataProposal(
-            "dataset", dataset_urn, "datasetProperties", {
-                "customProperties": {
-                    "schema-sentinel.case-hash": case_hash,
-                    "schema-sentinel.verification-status": status,
-                },
-            }
-        ))
+        builder = SchemaSentinelDatasetPatchBuilder(dataset_urn)
+        builder.add_custom_properties({
+            "schema-sentinel.case-hash": case_hash,
+            "schema-sentinel.verification-status": status,
+        })
+        self._emit(builder)
+
+    def _emit(self, builder: SchemaSentinelDatasetPatchBuilder) -> None:
+        for proposal in builder.build():
+            self._emitter.emit(proposal)
 
 
 def generated_case_files(safety_case: SafetyCase) -> dict[str, bytes]:
@@ -201,7 +215,12 @@ def configured_datahub_writer(
     environment = environment if environment is not None else environ
     gms_url = environment.get("DATAHUB_GMS_URL")
     token = environment.get("DATAHUB_TOKEN")
-    return DataHubMigrationWriter(DataHubRestEmitter(gms_url, token)) if gms_url and token else None
+    anonymous = environment.get("DATAHUB_ALLOW_ANONYMOUS") == "true"
+    return (
+        DataHubMigrationWriter(DatahubRestEmitter(gms_url, token))
+        if gms_url and (token or anonymous)
+        else None
+    )
 
 
 def _required_string(value: Mapping[str, object], key: str) -> str:

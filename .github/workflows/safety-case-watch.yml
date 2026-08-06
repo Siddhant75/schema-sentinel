@@ -29,12 +29,24 @@ jobs:
       DATAHUB_TOKEN: ${{ secrets.DATAHUB_TOKEN }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          # The merged case is resolved from the merge diff; shallow history can
+          # omit one or both parent trees and silently produce an empty path.
+          fetch-depth: 0
       - name: Resolve merged safety case
         if: github.event_name != 'workflow_dispatch'
-        run: echo "CASE_PATH=$(find .schema-sentinel/cases -name '*.json' -print -quit)" >> "$GITHUB_ENV"
+        env:
+          MERGE_COMMIT: ${{ github.event.pull_request.merge_commit_sha }}
+        run: |
+          case_path="$(git diff-tree --no-commit-id --name-only -r -m "$MERGE_COMMIT" -- '.schema-sentinel/cases/*.json' | head -n 1)"
+          echo "CASE_PATH=$case_path" >> "$GITHUB_ENV"
       - name: Verify prerequisites
         run: |
           test -n "$IMAGE_REF"
+          case "$IMAGE_REF" in
+            *@sha256:*) ;;
+            *) echo "::error::SCHEMA_SENTINEL_IMAGE_REF must be an immutable digest reference."; exit 1 ;;
+          esac
           test -n "$CASE_PATH"
           test -f "$CASE_PATH"
       - name: Pull immutable release image

@@ -1,6 +1,7 @@
 from fastapi.testclient import TestClient
 
 from schema_sentinel.api import create_app
+from schema_sentinel.fixture import northstar_context
 from schema_sentinel.models import PublicationReceipt
 from schema_sentinel.safety_case import SafetyCaseStore
 
@@ -154,6 +155,76 @@ def test_insufficient_context_fails_closed_without_a_simulation(tmp_path) -> Non
     assert response.json()["status"] == "REVIEW_REQUIRED"
     assert response.json()["risk"]["level"] is None
     assert response.json()["simulation"] is None
+
+
+class _LiveNorthstarContextProvider:
+    """A live-shaped provider whose context came from outside fixture mode."""
+
+    last_precedents = []
+
+    def get_context(self, proposal):
+        return northstar_context()
+
+
+def test_seeded_live_northstar_requires_explicit_simulation_opt_in(
+    tmp_path, monkeypatch
+) -> None:
+    monkeypatch.delenv("SCHEMA_SENTINEL_SIMULATION_MODE", raising=False)
+    client = TestClient(create_app(
+        context_provider=_LiveNorthstarContextProvider(),
+        safety_case_store=SafetyCaseStore(tmp_path),
+    ))
+
+    response = client.post(
+        "/api/runs",
+        json={
+            "scenario_id": "identity-break",
+            "proposal": {
+                "source_dataset_urn": "urn:li:dataset:(urn:li:dataPlatform:postgres,raw_orders,PROD)",
+                "removed_field": "customer_id",
+                "replacement_field": "shopper_id",
+                "repository": "acme/analytics",
+            },
+        },
+    )
+
+    run = response.json()
+    assert response.status_code == 201
+    assert run["simulation"] is None
+    assert run["status"] == "REVIEW_REQUIRED"
+    assert run["decision"]["outcome"] == "REVIEW_REQUIRED"
+    assert run["decision"]["publication_allowed"] is False
+    assert run["decision"]["findings"][-1]["rule_id"] == "LIVE_SIMULATION_UNAVAILABLE"
+
+
+def test_explicit_seeded_northstar_mode_completes_the_live_evidence_loop(
+    tmp_path, monkeypatch
+) -> None:
+    monkeypatch.setenv("SCHEMA_SENTINEL_SIMULATION_MODE", "northstar")
+    client = TestClient(create_app(
+        context_provider=_LiveNorthstarContextProvider(),
+        safety_case_store=SafetyCaseStore(tmp_path),
+    ))
+
+    response = client.post(
+        "/api/runs",
+        json={
+            "scenario_id": "identity-break",
+            "proposal": {
+                "source_dataset_urn": "urn:li:dataset:(urn:li:dataPlatform:postgres,raw_orders,PROD)",
+                "removed_field": "customer_id",
+                "replacement_field": "shopper_id",
+                "repository": "acme/analytics",
+            },
+        },
+    )
+
+    run = response.json()
+    assert response.status_code == 201
+    assert run["status"] == "READY_FOR_APPROVAL"
+    assert run["decision"]["outcome"] == "PROPOSE_MIGRATION"
+    assert run["simulation"]["generated"]["passes_identity_invariants"] is True
+    assert run["simulation"]["unsafe"]["metrics"]["crm_identity_coverage"] == 0
 
 
 class _GithubPublisher:

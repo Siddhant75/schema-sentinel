@@ -4,6 +4,12 @@
 
 Schema Sentinel is a self-hosted submission for the **Build with DataHub: The Agent Hackathon** in **Metadata-Aware Code Generation & Development**. It does not train a model, require a cloud account, or rely on paid infrastructure.
 
+It is a standalone agent workflow that uses DataHub's official MCP server
+directly. DataHub Skills are reusable workflow instructions layered over MCP
+tools; Schema Sentinel does not claim to be an installed DataHub Skill. A Skill
+package is an optional upstream contribution after the submission evidence loop
+is complete.
+
 ## The differentiator
 
 Most migration agents generate code. Schema Sentinel produces the proof that the code is safe:
@@ -66,7 +72,10 @@ DATAHUB_MCP_TRANSPORT=stdio
 DATAHUB_MCP_COMMAND=mcp-server-datahub
 DATAHUB_GMS_URL=http://host.docker.internal:8080
 DATAHUB_ALLOW_ANONYMOUS=true
+SCHEMA_SENTINEL_SIMULATION_MODE=northstar
 ```
+
+`SCHEMA_SENTINEL_SIMULATION_MODE=northstar` is valid only for the synthetic graph seeded by this repository. It lets the live MCP evidence path use the bundled DuckDB counterfactual and reach exact-hash approval. Leave it as `none` for every other live catalog; Schema Sentinel will show the metadata risk but fail closed as `REVIEW_REQUIRED` without inventing data-level metrics.
 
 `fixture` is the default transport. `http` is an explicit compatibility mode for a Streamable HTTP MCP bridge and additionally requires `DATAHUB_MCP_URL`. See [the MCP contract](docs/mcp-tool-contract.md).
 
@@ -79,6 +88,8 @@ docker compose -f docker-compose.selfhost.yml up --build
 ```
 
 The app image includes Schema Sentinel and the official MCP client/server dependencies, but never packages DataHub. A named `/data/safety-cases` volume preserves immutable cases. GitHub Actions builds the Linux image and publishes Docker Hub release/SHA tags; Docker Hub is a convenience, not a requirement.
+
+For the unauthenticated local Quickstart, `DATAHUB_ALLOW_ANONYMOUS=true` also enables the approved DataHub write-back after GitHub publication. Connected or production DataHub deployments should leave anonymous access disabled and provide `DATAHUB_TOKEN` instead.
 
 ## Guarded external writes
 
@@ -95,7 +106,9 @@ The publisher uses GitHub's Git Data API to create blobs, a tree, a commit, `sch
 
 ## Post-merge verification
 
-The reusable watch command verifies case integrity and fixture invariants:
+The reusable watch command verifies the case hash, builds the generated
+`customer_identity_compat` model, runs its committed dbt tests against the
+synthetic DuckDB fixture, and confirms that the unsafe control still fails:
 
 ```powershell
 python -m schema_sentinel.watch --case .schema-sentinel/cases/<case-id>.json --receipt verification-receipt.json

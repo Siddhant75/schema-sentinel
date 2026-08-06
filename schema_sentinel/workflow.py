@@ -65,7 +65,7 @@ def generate_artifacts(
         dbt_test = (
             "version: 2\n"
             "models:\n"
-            "  - name: stg_orders\n"
+            "  - name: customer_identity_compat\n"
             "    columns:\n"
             f"      - name: {proposal.replacement_field}\n"
             "        tests:\n"
@@ -102,7 +102,7 @@ def generate_artifacts(
         dbt_test = (
             "version: 2\n"
             "models:\n"
-            "  - name: stg_orders\n"
+            "  - name: customer_identity_compat\n"
             "    columns:\n"
             f"      - name: {proposal.removed_field}\n"
             "        tests:\n"

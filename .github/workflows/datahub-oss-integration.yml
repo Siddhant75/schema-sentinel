@@ -8,17 +8,48 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: datahub-oss-integration-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   seed-and-validate:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
+    env:
+      DATAHUB_GMS_URL: http://localhost:8080
+      DATAHUB_ALLOW_ANONYMOUS: "true"
+      DATAHUB_TELEMETRY_ENABLED: "false"
+      RUN_OFFICIAL_STDIO_CONTRACT: "1"
+      SCHEMA_SENTINEL_SIMULATION_MODE: northstar
+      LOGURU_LEVEL: WARNING
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
+      - name: Reclaim runner disk space for DataHub OSS
+        run: |
+          echo "Disk before cleanup:"
+          df -h /
+          # GitHub-hosted runners include SDKs this workflow never uses. DataHub's
+          # Quickstart images otherwise push OpenSearch above its disk watermark,
+          # which activates cluster.blocks.create_index and breaks SystemUpdate.
+          sudo rm -rf -- /usr/local/lib/android
+          sudo rm -rf -- /usr/share/dotnet
+          docker system prune --all --force
+          echo "Disk after cleanup:"
+          df -h /
+          available_kb="$(df --output=avail -k / | tail -n 1 | tr -d ' ')"
+          required_kb=$((25 * 1024 * 1024))
+          if [ "$available_kb" -lt "$required_kb" ]; then
+            echo "::error::DataHub OSS integration requires at least 25 GiB free before Quickstart."
+            exit 1
+          fi
       - run: python -m pip install --upgrade pip
       - run: pip install ".[dev]"
+      - name: Verify the packaged official stdio MCP command
+        run: mcp-server-datahub --help > /dev/null
       - name: Start the official DataHub OSS quickstart
         run: |
           quickstart_log="$RUNNER_TEMP/datahub-quickstart.log"
@@ -30,10 +61,16 @@ jobs:
           echo "::error::DataHub OSS quickstart failed before GMS became available."
           echo "::group::system-update-quickstart diagnostics"
           docker inspect --format '{{json .State}}' datahub-system-update-quickstart-1 || true
-          docker logs --tail 240 datahub-system-update-quickstart-1 2>&1 || true
+          docker logs datahub-system-update-quickstart-1 > "$RUNNER_TEMP/datahub-system-update.log" 2>&1 || true
+          grep -Ei 'error|exception|caused by|failed|failure|blocked|no space|killed|denied|timeout|timed out' \
+            "$RUNNER_TEMP/datahub-system-update.log" | tail -n 60 | cut -c1-500 || true
+          curl --silent \
+            'http://localhost:9200/_cluster/settings?flat_settings=true&filter_path=persistent.cluster.blocks.create_index,transient.cluster.blocks.create_index,defaults.cluster.blocks.create_index' \
+            || true
           echo "::endgroup::"
           echo "::group::bounded quickstart summary"
-          grep -Ei 'error|exception|caused by|failed|failure|unhealthy|no space|killed|denied|timeout|timed out' "$quickstart_log" | tail -n 120 || true
+          grep -Ei 'error|exception|caused by|failed|failure|unhealthy|blocked|no space|killed|denied|timeout|timed out' \
+            "$quickstart_log" | tail -n 60 | cut -c1-500 || true
           docker ps -a --format 'table {{.Names}}\t{{.Status}}' || true
           docker system df || true
           df -h / || true
@@ -42,20 +79,37 @@ jobs:
       - name: Wait for GMS
         run: |
           for retry in $(seq 1 30); do
-            curl --fail http://localhost:8080/health || true
-            if curl --fail --silent http://localhost:8080/health; then exit 0; fi
+            if curl --fail --silent http://localhost:8080/health > /dev/null; then exit 0; fi
+            echo "Waiting for GMS ($retry/30)"
             sleep 10
           done
+          echo "::error::DataHub GMS did not become healthy within five minutes."
           exit 1
-      - name: Seed and validate the Northstar fixture
-        env:
-          DATAHUB_GMS_URL: http://localhost:8080
-          DATAHUB_ALLOW_ANONYMOUS: "true"
-          RUN_OFFICIAL_STDIO_CONTRACT: "1"
-          LOGURU_LEVEL: WARNING
-        run: |
-          python -m schema_sentinel.datahub_seed
-          python -m pytest tests/test_live_stdio_integration.py::test_seeded_datahub_oss_persists_and_resolves_owner_before_stdio tests/test_live_stdio_integration.py::test_seeded_datahub_oss_materializes_customer_field_lineage_before_stdio -q --tb=short --disable-warnings --maxfail=1
-          python -m pytest tests/test_validation.py tests/test_mcp_context.py tests/test_stdio_contract.py tests/test_live_stdio_integration.py::test_seeded_datahub_oss_is_analyzed_through_the_official_stdio_server -q --tb=short --disable-warnings --maxfail=1
-      - name: Verify the packaged official stdio MCP command is available
-        run: mcp-server-datahub --help
+      - name: Seed the Northstar fixture
+        run: python -m schema_sentinel.datahub_seed
+      - name: Validate persisted owner and field-lineage boundaries
+        run: >-
+          python -m pytest
+          tests/test_live_stdio_integration.py::test_seeded_datahub_oss_persists_and_resolves_owner_before_stdio
+          tests/test_live_stdio_integration.py::test_seeded_datahub_oss_materializes_customer_field_lineage_before_stdio
+          -q --tb=short --disable-warnings --maxfail=1
+      - name: Validate official stdio tool registration
+        run: >-
+          python -m pytest
+          tests/test_stdio_contract.py::test_official_datahub_stdio_server_exposes_required_read_tools
+          -q --tb=short --disable-warnings --maxfail=1
+      - name: Analyze Northstar through official stdio MCP
+        run: >-
+          python -m pytest
+          tests/test_live_stdio_integration.py::test_seeded_datahub_oss_is_analyzed_through_the_official_stdio_server
+          -q --tb=short --disable-warnings --maxfail=1
+      - name: Upload full DataHub diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: datahub-oss-diagnostics
+          path: |
+            ${{ runner.temp }}/datahub-quickstart.log
+            ${{ runner.temp }}/datahub-system-update.log
+          if-no-files-found: warn
+          retention-days: 7

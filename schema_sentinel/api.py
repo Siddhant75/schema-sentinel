@@ -15,13 +15,17 @@ from schema_sentinel.context import (
     context_provider_from_environment,
 )
 from schema_sentinel.enhancement import NarrativeEnhancer, enhancer_from_environment
+from schema_sentinel.fixture import RAW_ORDERS_URN
 from schema_sentinel.live_adapters import configured_datahub_writer, configured_github_publisher
 from schema_sentinel.models import (
     AnalysisRequest,
     AnalysisRun,
     ApprovalRequest,
+    CounterfactualSimulation,
+    FindingSeverity,
     MigrationProposal,
     PolicyDecision,
+    PolicyFinding,
     PolicyOutcome,
     PublicationReceipt,
     RiskAssessment,
@@ -105,12 +109,13 @@ def create_app(
             raise HTTPException(status_code=422, detail="The proposed fields are not present in the retrieved schema")
         decision = evaluate_policy(proposal, context)
         live_evidence = getattr(resolved_context_provider, "last_evidence_manifest", None)
-        simulation = (
-            simulate_northstar_migrations()
-            if isinstance(resolved_context_provider, FixtureContextProvider)
-            and analysis_request.scenario_id != "insufficient-context"
-            else None
+        simulation = _simulation_for_run(
+            resolved_context_provider,
+            analysis_request.scenario_id,
+            proposal,
         )
+        if simulation is None:
+            decision = _require_review_without_simulation(decision)
         artifacts = generate_artifacts(proposal, context)
         case = build_safety_case(
             case_id=str(uuid4()),
@@ -265,3 +270,44 @@ def _risk_assessment(decision: PolicyDecision, context: object) -> RiskAssessmen
         reasons=[finding.explanation for finding in decision.findings],
         impacted_assets=context_assets if decision.risk_level is not RiskLevel.LOW else [],
     )
+
+
+def _simulation_for_run(
+    context_provider: ContextProvider,
+    scenario_id: str,
+    proposal: MigrationProposal,
+) -> CounterfactualSimulation | None:
+    if scenario_id == "insufficient-context":
+        return None
+    if isinstance(context_provider, FixtureContextProvider):
+        return simulate_northstar_migrations()
+    is_explicit_northstar_fixture = (
+        environ.get("SCHEMA_SENTINEL_SIMULATION_MODE") == "northstar"
+        and scenario_id == "identity-break"
+        and proposal.source_dataset_urn == RAW_ORDERS_URN
+        and proposal.removed_field == "customer_id"
+        and proposal.replacement_field == "shopper_id"
+    )
+    return simulate_northstar_migrations() if is_explicit_northstar_fixture else None
+
+
+def _require_review_without_simulation(decision: PolicyDecision) -> PolicyDecision:
+    if decision.outcome is PolicyOutcome.REVIEW_REQUIRED:
+        return decision
+    finding = PolicyFinding(
+        rule_id="LIVE_SIMULATION_UNAVAILABLE",
+        severity=FindingSeverity.HIGH,
+        explanation=(
+            "Live catalog metadata identifies the impact, but no supported data-level "
+            "simulation was authorized for this proposal."
+        ),
+        evidence_ids=[],
+        remediation=(
+            "Validate against a supported execution fixture before approving publication."
+        ),
+    )
+    return decision.model_copy(update={
+        "outcome": PolicyOutcome.REVIEW_REQUIRED,
+        "publication_allowed": False,
+        "findings": [*decision.findings, finding],
+    })

@@ -15,6 +15,8 @@ Set `DATAHUB_MCP_TRANSPORT=stdio` to launch DataHub's official `mcp-server-datah
 
 The adapter normalizes those responses into the same typed context used by fixture mode. Each retrieval creates an evidence citation with tool name, redacted query, source URNs, UTC retrieval time, and payload SHA-256. Raw connected DataHub responses are not committed into generated PRs.
 
+Live catalog metadata does not authorize synthetic numeric claims. Set `SCHEMA_SENTINEL_SIMULATION_MODE=northstar` only when this repository's Northstar fixture was seeded into the connected DataHub instance. That exact dataset/field/scenario tuple may use the bundled DuckDB counterfactual; all other live proposals remain `REVIEW_REQUIRED` until a supported execution source exists.
+
 ## HTTP compatibility transport
 
 Set `DATAHUB_MCP_TRANSPORT=http` and `DATAHUB_MCP_URL` only when using a Streamable HTTP MCP endpoint. With no `DATAHUB_MCP_*_TOOL` overrides it uses the official tool names above. Overrides opt into this normalized gateway contract:
