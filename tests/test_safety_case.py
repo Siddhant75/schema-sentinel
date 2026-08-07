@@ -6,7 +6,11 @@ import pytest
 from schema_sentinel.fixture import northstar_context
 from schema_sentinel.models import MigrationProposal
 from schema_sentinel.policy import evaluate_policy
-from schema_sentinel.safety_case import SafetyCaseStore, build_safety_case
+from schema_sentinel.safety_case import (
+    SafetyCaseStore,
+    build_safety_case,
+    render_safety_case_markdown,
+)
 from schema_sentinel.validation import simulate_northstar_migrations
 from schema_sentinel.workflow import generate_artifacts
 
@@ -77,3 +81,33 @@ def test_safety_case_receipts_append_without_rewriting_the_case(tmp_path) -> Non
 
     assert receipt.is_file()
     assert written.json_path.read_bytes() == original
+
+
+def test_readable_safety_case_carries_the_full_judge_evidence_contract() -> None:
+    proposal = _proposal()
+    context = northstar_context()
+    case = build_safety_case(
+        case_id="case-judge-evidence",
+        scenario_id="identity-break",
+        proposal=proposal,
+        context=context,
+        decision=evaluate_policy(proposal, context),
+        simulation=simulate_northstar_migrations(),
+        artifacts=generate_artifacts(proposal, context),
+        created_at=datetime(2026, 7, 28, tzinfo=timezone.utc),
+    )
+
+    markdown = render_safety_case_markdown(case)
+
+    assert f"`{case.case_hash}`" in markdown
+    assert "## Evidence provenance" in markdown
+    assert "fixture.list_schema_fields" in markdown
+    assert "## Counterfactual simulation" in markdown
+    assert "0 / 3" in markdown
+    assert "## Generated artifact hashes" in markdown
+    assert "## Migration plan" in markdown
+    assert case.artifacts.migration_plan in markdown
+    assert "## Rollback plan" in markdown
+    assert case.artifacts.rollback_plan in markdown
+    assert "## Impact report" in markdown
+    assert case.artifacts.impact_report in markdown
