@@ -1,4 +1,5 @@
 from datetime import datetime, timezone
+import hashlib
 import json
 
 import pytest
@@ -54,6 +55,18 @@ def test_safety_case_hash_is_deterministic_and_persists_immutable_files(tmp_path
     written = store.write_case(case)
     stored = json.loads(written.json_path.read_text(encoding="utf-8"))
     assert stored["case_hash"] == case.case_hash
+    serialized_payload = {
+        key: value for key, value in stored.items() if key != "case_hash"
+    }
+    independently_recomputed_hash = hashlib.sha256(
+        json.dumps(
+            serialized_payload,
+            sort_keys=True,
+            separators=(",", ":"),
+            ensure_ascii=False,
+        ).encode("utf-8")
+    ).hexdigest()
+    assert stored["case_hash"] == independently_recomputed_hash
     assert stored["artifacts"]["compatibility_sql"] == case.artifacts.compatibility_sql
     assert written.markdown_path.is_file()
     with pytest.raises(FileExistsError):

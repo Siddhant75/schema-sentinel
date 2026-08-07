@@ -78,7 +78,9 @@ def sha256(value: bytes | str) -> str:
 
 
 def case_hash_for(safety_case: SafetyCase) -> str:
-    return case_hash_for_payload(safety_case.model_dump(exclude={"case_hash"}))
+    return case_hash_for_payload(
+        safety_case.model_dump(mode="json", exclude={"case_hash"})
+    )
 
 
 def case_hash_for_payload(payload: Mapping[str, object] | dict[str, object]) -> str:
