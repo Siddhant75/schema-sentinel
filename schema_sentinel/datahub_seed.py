@@ -11,6 +11,7 @@ import json
 import os
 from dataclasses import dataclass
 from typing import Mapping, Protocol
+from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 from schema_sentinel.fixture import RAW_ORDERS_URN
@@ -19,6 +20,9 @@ from schema_sentinel.fixture import RAW_ORDERS_URN
 PROD = "PROD"
 POSTGRES = "urn:li:dataPlatform:postgres"
 OWNER = "urn:li:corpuser:maya-data-platform"
+OWNER_DISPLAY_NAME = "Maya, Data Platform"
+INGESTION_ACTOR = "urn:li:corpuser:__ingestion"
+SEED_TIMESTAMP_MS = 1785196800000
 CUSTOMER_IDENTIFIER_TERM = "urn:li:glossaryTerm:CustomerIdentifier"
 RUNBOOK_URL = "https://example.invalid/northstar/customer-identity-migration"
 PRECEDENT_URL = "https://example.invalid/northstar/customer-identity-precedent"
@@ -60,7 +64,12 @@ class DataHubRestEmitter:
         self._token = token
 
     def emit(self, proposal: MetadataProposal) -> None:
-        payload = json.dumps(build_ingest_payload(proposal)).encode("utf-8")
+        payload = json.dumps(
+            {
+                "proposal": build_ingest_payload(proposal),
+                "async": "false",
+            }
+        ).encode("utf-8")
         headers = {"Content-Type": "application/json"}
         if self._token:
             headers["Authorization"] = f"Bearer {self._token}"
@@ -70,8 +79,24 @@ class DataHubRestEmitter:
             headers=headers,
             method="POST",
         )
-        with urlopen(request, timeout=15):
-            pass
+        try:
+            with urlopen(request, timeout=15):
+                pass
+        except HTTPError as error:
+            response_body = error.read().decode("utf-8", errors="replace")
+            try:
+                response = json.loads(response_body)
+            except json.JSONDecodeError:
+                response = response_body
+            if isinstance(response, dict):
+                reason = str(response.get("message") or response.get("error") or response_body)
+            else:
+                reason = str(response)
+            reason = " ".join(reason.split())[:500]
+            raise RuntimeError(
+                f"DataHub rejected {proposal.entity_type} {proposal.entity_urn} "
+                f"aspect {proposal.aspect_name} with HTTP {error.code}: {reason}"
+            ) from error
 
 
 def dataset_urn(name: str) -> str:
@@ -88,12 +113,33 @@ def build_northstar_proposals() -> list[MetadataProposal]:
     dashboard = "urn:li:dashboard:looker-executive-revenue"
     proposals: list[MetadataProposal] = []
 
+    # Ownership relations resolve through CorpUser entities. Seed the synthetic
+    # owner before any dataset ownership aspect references its URN.
+    proposals.extend([
+        _proposal("corpuser", OWNER, "corpUserInfo", {
+            "active": True,
+            "displayName": OWNER_DISPLAY_NAME,
+            "system": False,
+        }),
+        _proposal("corpuser", OWNER, "corpUserStatus", {
+            "status": "ACTIVE",
+            "lastModified": _audit_stamp(),
+        }),
+        _proposal("corpuser", OWNER, "status", {"removed": False}),
+    ])
+    # Create the referenced glossary entity before its associations. The
+    # official list_schema_fields MCP tool reads field-level term metadata.
+    proposals.append(_proposal("glossaryTerm", CUSTOMER_IDENTIFIER_TERM, "glossaryTermInfo", {
+        "name": "Customer Identifier",
+        "definition": "The CRM UUID used to identify a Northstar customer across analytics assets.",
+        "termSource": "INTERNAL",
+    }))
     proposals.extend(_dataset_proposals(raw_orders, "raw_orders", [
         ("order_id", "integer", "Northstar order identifier"),
         ("customer_id", "uuid", "Customer Identifier: CRM UUID"),
         ("shopper_id", "bigint", "Commerce platform numeric shopper identifier"),
         ("order_total", "decimal", "Order total in USD"),
-    ]))
+    ], field_glossary_terms={"customer_id": CUSTOMER_IDENTIFIER_TERM}))
     proposals.extend(_dataset_proposals(identity_map, "customer_identity_map", [
         ("shopper_id", "bigint", "Commerce platform numeric shopper identifier"),
         ("customer_id", "uuid", "Customer Identifier: CRM UUID"),
@@ -105,14 +151,19 @@ def build_northstar_proposals() -> list[MetadataProposal]:
             ("order_total", "decimal", "Order total in USD"),
         ]))
 
-    proposals.append(_proposal("dataset", raw_orders, "glossaryTerms", {"terms": [CUSTOMER_IDENTIFIER_TERM]}))
+    proposals.append(_proposal("dataset", raw_orders, "glossaryTerms", {
+        "terms": [{"urn": CUSTOMER_IDENTIFIER_TERM}],
+        "auditStamp": _audit_stamp(),
+    }))
     proposals.append(_proposal("dataset", raw_orders, "institutionalMemory", {
         "elements": [{
             "description": "Northstar customer identity migration runbook",
             "url": RUNBOOK_URL,
+            "createStamp": _audit_stamp(),
         }, {
             "description": "Northstar CRM identity compatibility migration precedent",
             "url": PRECEDENT_URL,
+            "createStamp": _audit_stamp(),
         }]
     }))
     proposals.extend([
@@ -127,8 +178,8 @@ def build_northstar_proposals() -> list[MetadataProposal]:
                     "customer_identity_map before changing downstream dbt contracts."
                 )
             },
-            "created": {"time": 1785196800000, "actor": "urn:li:corpuser:__ingestion"},
-            "lastModified": {"time": 1785196800000, "actor": "urn:li:corpuser:__ingestion"},
+            "created": _audit_stamp(),
+            "lastModified": _audit_stamp(),
             "relatedAssets": [{"asset": raw_orders}],
             "relatedDocuments": [{"document": PRECEDENT_DOCUMENT_URN}],
         }),
@@ -144,16 +195,12 @@ def build_northstar_proposals() -> list[MetadataProposal]:
                     "customer_identity_map while downstream dbt consumers migrate."
                 )
             },
-            "created": {"time": 1785196800000, "actor": "urn:li:corpuser:__ingestion"},
-            "lastModified": {"time": 1785196800000, "actor": "urn:li:corpuser:__ingestion"},
+            "created": _audit_stamp(),
+            "lastModified": _audit_stamp(),
             "relatedAssets": [{"asset": raw_orders}],
         }),
         _proposal("document", PRECEDENT_DOCUMENT_URN, "subTypes", {"typeNames": ["Runbook"]}),
     ])
-    proposals.append(_proposal("glossaryTerm", CUSTOMER_IDENTIFIER_TERM, "glossaryTermInfo", {
-        "name": "Customer Identifier",
-        "definition": "The CRM UUID used to identify a Northstar customer across analytics assets.",
-    }))
     proposals.append(_proposal("tag", "urn:li:tag:SchemaSentinelHighRisk", "tagProperties", {
         "name": "SchemaSentinelHighRisk",
         "description": "High-risk schema migration reviewed by Schema Sentinel.",
@@ -162,7 +209,14 @@ def build_northstar_proposals() -> list[MetadataProposal]:
         _lineage(stg_orders, raw_orders, ["customer_id"], ["customer_id"]),
         _lineage(fct_orders, stg_orders, ["customer_id"], ["customer_id"]),
         _lineage(customer_ltv, fct_orders, ["customer_id"], ["customer_id"]),
-        _proposal("dashboard", dashboard, "dashboardInfo", {"title": "Executive Revenue Dashboard"}),
+        _proposal("dashboard", dashboard, "dashboardInfo", {
+            "title": "Executive Revenue Dashboard",
+            "description": "Synthetic executive dashboard for revenue and customer lifetime value.",
+            "lastModified": {
+                "created": _audit_stamp(),
+                "lastModified": _audit_stamp(),
+            },
+        }),
         _proposal("dashboard", dashboard, "upstreamLineage", {
             "upstreams": [{"dataset": fct_orders, "type": "TRANSFORMED"}],
             "fineGrainedLineages": [],
@@ -193,20 +247,34 @@ def seed_northstar_from_environment(
 
 
 def _dataset_proposals(
-    urn: str, name: str, fields: list[tuple[str, str, str]]
+    urn: str,
+    name: str,
+    fields: list[tuple[str, str, str]],
+    field_glossary_terms: Mapping[str, str] | None = None,
 ) -> list[MetadataProposal]:
+    field_glossary_terms = field_glossary_terms or {}
     return [
         _proposal("dataset", urn, "schemaMetadata", {
             "schemaName": name,
             "platform": POSTGRES,
             "version": 0,
             "hash": f"northstar-{name}-v1",
+            "platformSchema": {
+                "com.linkedin.schema.OtherSchema": {"rawSchema": ""},
+            },
             "fields": [
                 {
                     "fieldPath": field_name,
                     "nativeDataType": native_type,
                     "description": description,
-                    "type": {"type": {"com.linkedin.schema.StringType": {}}},
+                    "type": {
+                        "type": {"com.linkedin.schema.StringType": {}},
+                    },
+                    **(
+                        {"glossaryTerms": _glossary_terms(field_glossary_terms[field_name])}
+                        if field_name in field_glossary_terms
+                        else {}
+                    ),
                 }
                 for field_name, native_type, description in fields
             ],
@@ -229,15 +297,25 @@ def _lineage(
         "upstreams": [{"dataset": upstream, "type": "TRANSFORMED"}],
         "fineGrainedLineages": [{
             "upstreamType": "FIELD_SET",
-            "upstreamField": "",
-            "downstreamType": "FIELD_SET",
-            "downstreamField": "",
-            "upstreams": upstream_fields,
-            "downstreams": downstream_fields,
+            "downstreamType": "FIELD",
+            "upstreams": [_schema_field_urn(upstream, field) for field in upstream_fields],
+            "downstreams": [_schema_field_urn(downstream, field) for field in downstream_fields],
             "transformOperation": "IDENTITY",
             "confidenceScore": 1.0,
         }],
     })
+
+
+def _audit_stamp() -> dict[str, object]:
+    return {"time": SEED_TIMESTAMP_MS, "actor": INGESTION_ACTOR}
+
+
+def _glossary_terms(term_urn: str) -> dict[str, object]:
+    return {"terms": [{"urn": term_urn}], "auditStamp": _audit_stamp()}
+
+
+def _schema_field_urn(dataset: str, field: str) -> str:
+    return f"urn:li:schemaField:({dataset},{field})"
 
 
 def _proposal(

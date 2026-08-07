@@ -1,6 +1,11 @@
-from schema_sentinel.datahub_seed import RecordingMetadataEmitter
+import json
+
 from schema_sentinel.fixture import northstar_context
-from schema_sentinel.live_adapters import DataHubMigrationWriter, GitHubRestPublisher
+from schema_sentinel.live_adapters import (
+    DataHubMigrationWriter,
+    GitHubRestPublisher,
+    configured_datahub_writer,
+)
 from schema_sentinel.models import MigrationProposal
 from schema_sentinel.policy import evaluate_policy
 from schema_sentinel.safety_case import build_safety_case
@@ -31,6 +36,14 @@ class RecordingHttpTransport:
         if url.endswith("/pulls"):
             return {"html_url": "https://github.com/northstar/analytics/pull/42"}
         raise AssertionError(url)
+
+
+class RecordingPatchEmitter:
+    def __init__(self) -> None:
+        self.proposals: list[object] = []
+
+    def emit(self, proposal: object) -> None:
+        self.proposals.append(proposal)
 
 
 def _case():
@@ -87,7 +100,7 @@ def test_github_adapter_rejects_a_repository_outside_its_allowlist() -> None:
 def test_datahub_writer_emits_case_hash_and_publication_metadata() -> None:
     from schema_sentinel.models import PublicationReceipt
 
-    emitter = RecordingMetadataEmitter()
+    emitter = RecordingPatchEmitter()
     writer = DataHubMigrationWriter(emitter)
     writer.write_safety_case(_case(), PublicationReceipt(
         pr_url="https://github.com/northstar/analytics/pull/42",
@@ -95,16 +108,29 @@ def test_datahub_writer_emits_case_hash_and_publication_metadata() -> None:
         commit_sha="new-commit",
     ))
 
-    assert [proposal.aspect_name for proposal in emitter.proposals] == [
+    assert [proposal.aspectName for proposal in emitter.proposals] == [
         "institutionalMemory",
         "globalTags",
         "datasetProperties",
     ]
-    assert emitter.proposals[2].aspect["customProperties"]["schema-sentinel.case-hash"] == _case().case_hash
+    assert all(proposal.changeType == "PATCH" for proposal in emitter.proposals)
+    dataset_patch = json.loads(emitter.proposals[2].aspect.value)
+    patched_values = {item["path"]: item["value"] for item in dataset_patch}
+    assert patched_values["/customProperties/schema-sentinel.case-hash"] == _case().case_hash
+    assert "/name" not in patched_values
+    assert "/description" not in patched_values
+
+    memory_patch = json.loads(emitter.proposals[0].aspect.value)
+    assert memory_patch["arrayPrimaryKeys"] == {"elements": ["url"]}
+    assert memory_patch["patch"][0]["op"] == "add"
+
+    tags_patch = json.loads(emitter.proposals[1].aspect.value)
+    assert tags_patch["arrayPrimaryKeys"]["tags"]
+    assert tags_patch["patch"][0]["op"] == "add"
 
 
 def test_datahub_writer_can_append_a_post_merge_verification_status() -> None:
-    emitter = RecordingMetadataEmitter()
+    emitter = RecordingPatchEmitter()
     writer = DataHubMigrationWriter(emitter)
 
     writer.write_verification_status(
@@ -113,7 +139,27 @@ def test_datahub_writer_can_append_a_post_merge_verification_status() -> None:
         "VERIFIED",
     )
 
-    assert emitter.proposals[0].aspect["customProperties"] == {
-        "schema-sentinel.case-hash": "case-hash",
-        "schema-sentinel.verification-status": "VERIFIED",
-    }
+    assert emitter.proposals[0].aspectName == "datasetProperties"
+    assert emitter.proposals[0].changeType == "PATCH"
+    dataset_patch = json.loads(emitter.proposals[0].aspect.value)
+    assert dataset_patch == [
+        {
+            "op": "add",
+            "path": "/customProperties/schema-sentinel.case-hash",
+            "value": "case-hash",
+        },
+        {
+            "op": "add",
+            "path": "/customProperties/schema-sentinel.verification-status",
+            "value": "VERIFIED",
+        },
+    ]
+
+
+def test_datahub_writer_accepts_explicit_anonymous_local_oss_configuration() -> None:
+    writer = configured_datahub_writer({
+        "DATAHUB_GMS_URL": "http://host.docker.internal:8080",
+        "DATAHUB_ALLOW_ANONYMOUS": "true",
+    })
+
+    assert isinstance(writer, DataHubMigrationWriter)

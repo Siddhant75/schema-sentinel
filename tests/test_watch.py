@@ -37,6 +37,11 @@ def test_watch_verifies_the_case_hash_and_writes_a_receipt(tmp_path) -> None:
     receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
     assert receipt["status"] == "VERIFIED"
     assert receipt["case_hash"] == safety_case.case_hash
+    assert receipt["dbt_validation"] == {
+        "model": "customer_identity_compat",
+        "seed_status": "PASSED",
+        "build_status": "PASSED",
+    }
 
 
 def test_watch_rejects_a_tampered_case(tmp_path) -> None:

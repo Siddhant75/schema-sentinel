@@ -32,9 +32,15 @@ jobs:
             type=semver,pattern={{major}}.{{minor}}
             type=sha,prefix=sha-
             type=raw,value=${{ inputs.version }},enable=${{ github.event_name == 'workflow_dispatch' }}
-      - uses: docker/build-push-action@v6
+      - id: publish
+        uses: docker/build-push-action@v6
         with:
           context: .
           push: true
           tags: ${{ steps.metadata.outputs.tags }}
           labels: ${{ steps.metadata.outputs.labels }}
+      - name: Record immutable image reference
+        run: |
+          image_ref="docker.io/${{ secrets.DOCKERHUB_USERNAME }}/schema-sentinel@${{ steps.publish.outputs.digest }}"
+          echo "### Immutable Schema Sentinel image" >> "$GITHUB_STEP_SUMMARY"
+          echo "\`$image_ref\`" >> "$GITHUB_STEP_SUMMARY"

@@ -1,11 +1,14 @@
 import json
 from pathlib import Path
 
+from mcp.types import CallToolResult, TextContent
+
 from schema_sentinel.context import (
     DataHubMcpContextProvider,
     McpToolClient,
     OfficialDataHubMcpContextProvider,
     StdioOfficialDataHubMcpContextProvider,
+    _mcp_result_payload,
     context_provider_from_environment,
 )
 from schema_sentinel.models import MigrationProposal, RiskLevel
@@ -22,6 +25,22 @@ class RecordedMcpClient(McpToolClient):
     def call_tool(self, name: str, arguments: dict[str, object]) -> dict[str, object]:
         self.calls.append((name, arguments))
         return self.responses[name]  # type: ignore[return-value]
+
+
+def test_stdio_payload_unwraps_fastmcp_result_envelope() -> None:
+    entity = {
+        "ownership": {
+            "owners": [
+                {"owner": {"properties": {"displayName": "Maya, Data Platform"}}}
+            ]
+        }
+    }
+    result = CallToolResult(
+        content=[TextContent(type="text", text=json.dumps(entity))],
+        structuredContent={"result": entity},
+    )
+
+    assert _mcp_result_payload(result) == entity
 
 
 def test_mcp_context_provider_retrieves_all_required_datahub_evidence() -> None:
@@ -64,9 +83,7 @@ def test_official_datahub_mcp_tools_are_normalized_into_schema_change_evidence()
                         "fieldPath": "customer_id",
                         "nativeDataType": "uuid",
                         "description": "Customer Identifier: CRM UUID",
-                        "glossaryTerms": {
-                            "terms": [{"term": {"properties": {"name": "Customer Identifier"}}}]
-                        },
+                        "glossaryTerms": ["Customer Identifier"],
                     },
                     {
                         "fieldPath": "shopper_id",
@@ -90,7 +107,7 @@ def test_official_datahub_mcp_tools_are_normalized_into_schema_change_evidence()
                 }
             },
             "get_entities": {
-                "owners": {
+                "ownership": {
                     "owners": [
                         {"owner": {"properties": {"displayName": "Maya, Data Platform"}}}
                     ]
@@ -205,3 +222,31 @@ def test_missing_official_governance_evidence_is_normalized_to_review_required()
     assert context.glossary_term == ""
     assert context.runbook_document == ""
     assert evaluate_policy(proposal, context).outcome is PolicyOutcome.REVIEW_REQUIRED
+
+
+def test_official_empty_downstream_search_results_are_normalized_to_no_lineage() -> None:
+    """The official MCP cleaner omits an empty searchResults list."""
+    proposal = MigrationProposal(
+        source_dataset_urn="urn:li:dataset:(urn:li:dataPlatform:postgres,raw_orders,PROD)",
+        removed_field="customer_id",
+        replacement_field="shopper_id",
+        repository="northstar/analytics",
+    )
+    client = RecordedMcpClient(
+        {
+            "list_schema_fields": {
+                "fields": [
+                    {"fieldPath": "customer_id", "nativeDataType": "uuid"},
+                    {"fieldPath": "shopper_id", "nativeDataType": "bigint"},
+                ]
+            },
+            "get_lineage": {"downstreams": {"total": 0}},
+            "get_entities": {},
+            "search_documents": {},
+        }
+    )
+
+    context = OfficialDataHubMcpContextProvider(client).get_context(proposal)
+
+    assert context.downstream_assets == []
+    assert context.field_lineage["customer_id"] == []

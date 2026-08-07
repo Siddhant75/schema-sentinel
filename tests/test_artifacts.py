@@ -26,7 +26,7 @@ def test_generator_creates_stable_compatibility_migration_bundle() -> None:
     assert artifacts.dbt_test == (
         "version: 2\n"
         "models:\n"
-        "  - name: stg_orders\n"
+        "  - name: customer_identity_compat\n"
         "    columns:\n"
         "      - name: customer_id\n"
         "        tests:\n"
@@ -51,6 +51,7 @@ def test_generated_dbt_test_is_valid_yaml() -> None:
 
     parsed = yaml.safe_load(generate_artifacts(proposal, northstar_context()).dbt_test)
 
+    assert parsed["models"][0]["name"] == "customer_identity_compat"
     assert parsed["models"][0]["columns"][0]["tests"] == [
         "not_null",
         {

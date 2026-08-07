@@ -10,6 +10,7 @@ from pathlib import Path
 
 from pydantic import ValidationError
 
+from schema_sentinel.dbt_case_validation import validate_generated_dbt_case
 from schema_sentinel.models import SafetyCase
 from schema_sentinel.safety_case import canonical_json, case_hash_for
 from schema_sentinel.validation import simulate_northstar_migrations
@@ -35,9 +36,12 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 2
 
+    dbt_validation = validate_generated_dbt_case(safety_case)
     simulation = simulate_northstar_migrations()
     verified = (
-        simulation.generated.passes_identity_invariants
+        dbt_validation.passed
+        and safety_case.simulation is not None
+        and simulation.generated.passes_identity_invariants
         and not simulation.unsafe.passes_identity_invariants
     )
     payload = {
@@ -47,9 +51,16 @@ def main(argv: list[str] | None = None) -> int:
         "summary": (
             "DuckDB compatibility invariants passed and the unsafe control failed as expected."
             if verified
-            else "DuckDB verification did not preserve the expected safety invariants."
+            else "Generated dbt artifacts or DuckDB safety invariants failed verification."
         ),
+        "dbt_validation": {
+            "model": dbt_validation.model,
+            "seed_status": dbt_validation.seed_status,
+            "build_status": dbt_validation.build_status,
+        },
     }
+    if dbt_validation.error:
+        payload["dbt_error"] = dbt_validation.error
     if arguments.write_datahub:
         try:
             from schema_sentinel.live_adapters import configured_datahub_writer

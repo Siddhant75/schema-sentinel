@@ -399,6 +399,13 @@ def _field_meaning(field: Mapping[str, object]) -> str:
 
 def _field_glossary_term(field: Mapping[str, object]) -> str | None:
     glossary = field.get("glossaryTerms")
+    # list_schema_fields deliberately reduces glossary associations to their
+    # display names for the official MCP response.
+    if isinstance(glossary, list):
+        for term in glossary:
+            if isinstance(term, str) and term:
+                return term
+        return None
     if not isinstance(glossary, Mapping):
         return None
     terms = glossary.get("terms")
@@ -422,7 +429,13 @@ def _official_lineage(
     downstream = lineage.get("downstreams")
     if not isinstance(downstream, Mapping):
         return [], []
-    results = _mappings(downstream.get("searchResults"), "downstream lineage results")
+    # The official MCP server removes empty arrays from GraphQL responses. An
+    # indexed-but-empty lineage query is therefore represented without this
+    # key, rather than with ``searchResults: []``.
+    raw_results = downstream.get("searchResults")
+    if raw_results is None:
+        return [], []
+    results = _mappings(raw_results, "downstream lineage results")
     downstream_assets: list[str] = []
     direct_field_lineage: list[str] = []
     for result in results:
@@ -447,7 +460,11 @@ def _entity_name(entity: Mapping[str, object]) -> str:
 
 
 def _entity_owner(entity: Mapping[str, object]) -> str:
-    owners = entity.get("owners")
+    # The official get_entities tool exposes the Ownership aspect under its
+    # aspect name; retain the legacy direct owners shape for HTTP compatibility.
+    owners = entity.get("ownership")
+    if not isinstance(owners, Mapping):
+        owners = entity.get("owners")
     if isinstance(owners, Mapping):
         owners = owners.get("owners")
     if not isinstance(owners, list) or not owners:
@@ -513,6 +530,9 @@ def _stdio_arguments(raw: str) -> list[str]:
 def _mcp_result_payload(result: object) -> dict[str, object]:
     structured = getattr(result, "structuredContent", None)
     if isinstance(structured, Mapping):
+        wrapped = structured.get("result")
+        if set(structured) == {"result"} and isinstance(wrapped, Mapping):
+            return dict(wrapped)
         return dict(structured)
     content = getattr(result, "content", [])
     if isinstance(content, list):
