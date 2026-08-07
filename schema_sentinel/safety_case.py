@@ -148,14 +148,91 @@ def _evidence(
 
 def render_safety_case_markdown(safety_case: SafetyCase) -> str:
     risk = safety_case.decision.risk_level.value if safety_case.decision.risk_level else "REVIEW_REQUIRED"
-    findings = "\n".join(f"- `{finding.rule_id}` — {finding.explanation}" for finding in safety_case.decision.findings)
+    findings = "\n".join(
+        f"- `{finding.rule_id}` - {finding.explanation} Remediation: {finding.remediation}"
+        for finding in safety_case.decision.findings
+    )
+    evidence = "\n".join(
+        (
+            f"- `{item.id}` via `{item.tool}` at `{item.retrieved_at.isoformat()}`; "
+            f"payload `{item.payload_sha256}`; query "
+            f"`{json.dumps(item.query, sort_keys=True, separators=(',', ':'))}`"
+        )
+        for item in safety_case.evidence_manifest
+    )
+    precedents = "\n".join(
+        f"- {item.title} (`{item.source_urn or 'no catalog URN'}`) - {item.relevance}"
+        for item in safety_case.precedents
+    ) or "- None retrieved."
+    artifact_hashes = "\n".join(
+        f"- `{item.name}`: `{item.sha256}`" for item in safety_case.artifact_hashes
+    )
+    simulation = _render_simulation_markdown(safety_case.simulation)
+    impacted_assets = "\n".join(
+        f"- `{asset}`" for asset in safety_case.context.downstream_assets
+    ) or "- None identified."
     return (
         f"# Schema Sentinel Safety Case {safety_case.id}\n\n"
         f"- Case hash: `{safety_case.case_hash}`\n"
         f"- Decision: **{risk}** / `{safety_case.decision.outcome.value}`\n"
-        f"- Policy: `{safety_case.decision.policy_version}`\n\n"
+        f"- Policy: `{safety_case.decision.policy_version}`\n"
+        f"- Scenario: `{safety_case.scenario_id}`\n"
+        f"- Created: `{safety_case.created_at.isoformat()}`\n\n"
+        "## Proposed change\n\n"
+        f"- Dataset: `{safety_case.proposal.source_dataset_urn}`\n"
+        f"- Remove: `{safety_case.proposal.removed_field}`\n"
+        f"- Replace with: `{safety_case.proposal.replacement_field}`\n"
+        f"- Repository: `{safety_case.proposal.repository}`\n"
+        f"- Owner: {safety_case.context.owner}\n"
+        f"- Glossary term: {safety_case.context.glossary_term}\n"
+        f"- Runbook: {safety_case.context.runbook_document}\n\n"
         "## Policy findings\n\n"
-        f"{findings}\n"
+        f"{findings}\n\n"
+        "## Impacted assets\n\n"
+        f"{impacted_assets}\n\n"
+        "## Evidence provenance\n\n"
+        f"{evidence}\n\n"
+        "## Precedents\n\n"
+        f"{precedents}\n\n"
+        "## Counterfactual simulation\n\n"
+        f"{simulation}\n\n"
+        "## Generated artifact hashes\n\n"
+        f"{artifact_hashes}\n\n"
+        "## Migration plan\n\n"
+        f"{safety_case.artifacts.migration_plan}\n\n"
+        "## Rollback plan\n\n"
+        f"{safety_case.artifacts.rollback_plan}\n\n"
+        "## Impact report\n\n"
+        f"{safety_case.artifacts.impact_report}\n"
+    )
+
+
+def _render_simulation_markdown(simulation: CounterfactualSimulation | None) -> str:
+    if simulation is None:
+        return "No synthetic data-level simulation was permitted for this case."
+    rows = []
+    for outcome in (simulation.baseline, simulation.generated, simulation.unsafe):
+        metrics = outcome.metrics
+        rows.append(
+            "| "
+            + " | ".join(
+                [
+                    outcome.name,
+                    f"{metrics.crm_identity_coverage} / {metrics.row_count}",
+                    str(metrics.distinct_customers),
+                    metrics.gross_revenue,
+                    metrics.average_customer_ltv,
+                    "PASS" if outcome.passes_identity_invariants else "FAIL",
+                ]
+            )
+            + " |"
+        )
+    return "\n".join(
+        [
+            "| Outcome | CRM coverage | Distinct customers | Gross revenue | Average LTV | Invariants |",
+            "| --- | ---: | ---: | ---: | ---: | --- |",
+            *rows,
+        ]
     )
 
 
