@@ -1,11 +1,14 @@
 import json
 from pathlib import Path
 
+from mcp.types import CallToolResult, TextContent
+
 from schema_sentinel.context import (
     DataHubMcpContextProvider,
     McpToolClient,
     OfficialDataHubMcpContextProvider,
     StdioOfficialDataHubMcpContextProvider,
+    _mcp_result_payload,
     context_provider_from_environment,
 )
 from schema_sentinel.models import MigrationProposal, RiskLevel
@@ -22,6 +25,22 @@ class RecordedMcpClient(McpToolClient):
     def call_tool(self, name: str, arguments: dict[str, object]) -> dict[str, object]:
         self.calls.append((name, arguments))
         return self.responses[name]  # type: ignore[return-value]
+
+
+def test_stdio_payload_unwraps_fastmcp_result_envelope() -> None:
+    entity = {
+        "ownership": {
+            "owners": [
+                {"owner": {"properties": {"displayName": "Maya, Data Platform"}}}
+            ]
+        }
+    }
+    result = CallToolResult(
+        content=[TextContent(type="text", text=json.dumps(entity))],
+        structuredContent={"result": entity},
+    )
+
+    assert _mcp_result_payload(result) == entity
 
 
 def test_mcp_context_provider_retrieves_all_required_datahub_evidence() -> None:

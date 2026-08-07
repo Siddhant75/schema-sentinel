@@ -530,6 +530,9 @@ def _stdio_arguments(raw: str) -> list[str]:
 def _mcp_result_payload(result: object) -> dict[str, object]:
     structured = getattr(result, "structuredContent", None)
     if isinstance(structured, Mapping):
+        wrapped = structured.get("result")
+        if set(structured) == {"result"} and isinstance(wrapped, Mapping):
+            return dict(wrapped)
         return dict(structured)
     content = getattr(result, "content", [])
     if isinstance(content, list):
