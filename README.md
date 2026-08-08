@@ -120,6 +120,16 @@ In that demo repository, set the repository variable `SCHEMA_SENTINEL_IMAGE_REF`
 
 ## Judge evidence
 
+| Evidence | Verified record | Judge handoff |
+| --- | --- | --- |
+| Live DataHub OSS and MCP integration | [GitHub Actions run 31151753840](https://github.com/Siddhant75/schema-sentinel/actions/runs/31151753840) | Official stack plus MCP contract exercise |
+| Controlled migration evidence | [GitHub Actions run 31158215141](https://github.com/Siddhant75/schema-sentinel-demo/actions/runs/31158215141) | Deterministic fixture evidence; not a claim of live DataHub metrics |
+| Generated migration PR | [schema-sentinel-demo PR #4](https://github.com/Siddhant75/schema-sentinel-demo/pull/4) | Human-approved generated-file delivery |
+| Post-merge verification | [Verified receipt run 31158792355](https://github.com/Siddhant75/schema-sentinel-demo/actions/runs/31158792355) | Immutable case receipt and counterfactual dbt proof |
+| Container image | [Docker Hub: sid7899999/schema-sentinel](https://hub.docker.com/r/sid7899999/schema-sentinel) | Published self-hosting image |
+| Sanitized screenshots | Placeholder: evidence and policy, simulation, PR #4, and verification receipt | Four 16:9 captures are prepared for the submission package |
+| Public demo video | Placeholder: public YouTube or Vimeo URL | Added only after the final rendered video is uploaded |
+
 - [Completed identity-break safety case](examples/completed-run.md)
 - [Static walkthrough](docs/walkthrough.md)
 - [MCP and evidence contract](docs/mcp-tool-contract.md)

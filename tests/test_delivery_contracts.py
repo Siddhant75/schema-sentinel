@@ -1,3 +1,4 @@
+import hashlib
 from pathlib import Path
 
 import yaml
@@ -32,3 +33,11 @@ def test_live_datahub_workflow_bounds_logs_and_checks_disk_before_quickstart() -
     assert "required_kb=$((25 * 1024 * 1024))" in workflow
     assert "tail -n 60 | cut -c1-500" in workflow
     assert "actions/upload-artifact@v4" in workflow
+
+
+def test_root_license_matches_the_canonical_apache_source_hash() -> None:
+    license_bytes = Path("LICENSE").read_bytes().replace(b"\r\n", b"\n")
+
+    assert hashlib.sha256(license_bytes).hexdigest() == (
+        "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+    )
