@@ -13,6 +13,9 @@ build/
 coverage/
 htmlcov/
 .superpowers/
+.superdesign/
+.demo-production/
+.worktrees/
 .agents/
 .codex/
 # Private agent plans are not part of the public product or its reproducible
