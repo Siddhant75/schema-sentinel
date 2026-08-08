@@ -21,6 +21,11 @@ export interface MetricSnapshot {
   average_customer_ltv: string;
 }
 
+export interface GeneratedArtifactHash {
+  name: string;
+  sha256: string;
+}
+
 export interface AnalysisRun {
   id: string;
   scenario_id: string;
@@ -58,7 +63,7 @@ export interface AnalysisRun {
     impact_report: string;
     pr_body: string;
   };
-  safety_case: { case_hash: string } | null;
+  safety_case: { case_hash: string; artifact_hashes: GeneratedArtifactHash[] } | null;
   publication: { pr_url: string; branch: string; commit_sha: string; datahub_written: boolean } | null;
   verification_receipts: Array<{ recorded_at: string; case_hash: string; status: string; summary: string }>;
   status: RunStatus;
