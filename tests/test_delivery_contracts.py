@@ -1,3 +1,4 @@
+import hashlib
 from pathlib import Path
 
 import yaml
@@ -34,9 +35,9 @@ def test_live_datahub_workflow_bounds_logs_and_checks_disk_before_quickstart() -
     assert "actions/upload-artifact@v4" in workflow
 
 
-def test_root_license_includes_the_complete_apache_appendix() -> None:
-    license_text = Path("LICENSE").read_text(encoding="utf-8")
+def test_root_license_matches_the_canonical_apache_source_hash() -> None:
+    license_bytes = Path("LICENSE").read_bytes().replace(b"\r\n", b"\n")
 
-    assert "APPENDIX: How to apply the Apache License to your work." in license_text
-    assert "To apply the Apache License to your work, attach the following" in license_text
-    assert "replaced with your own identifying information. (Don't include\n      the brackets!)" in license_text
+    assert hashlib.sha256(license_bytes).hexdigest() == (
+        "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+    )
